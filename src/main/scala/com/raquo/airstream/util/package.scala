@@ -50,7 +50,7 @@ package object util {
   }
 
   /** Like `Try(v).flatten`, but avoids allocating another `Success`. */
-  def tryOrFailure[A](v: => Try[A]): Try[A] = {
+  private[airstream] def tryOrFailure[A](v: => Try[A]): Try[A] = {
     try {
       v
     } catch {

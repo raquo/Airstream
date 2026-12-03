@@ -2,7 +2,7 @@ package com.raquo.airstream.eventbus
 
 import com.raquo.airstream.common.InternalNextErrorObserver
 import com.raquo.airstream.core.{EventStream, Protected, Transaction, WritableStream}
-import com.raquo.airstream.util.FeatureFlags
+import com.raquo.airstream.util.{FeatureFlags, removeAt}
 import com.raquo.ew.JsArray
 
 import scala.annotation.nowarn
@@ -28,7 +28,7 @@ class EventBusStream[A] private[eventbus] (
   private[eventbus] def removeSource(sourceStream: EventStream[A]): Unit = {
     val index = sourceStreams.indexOf(sourceStream)
     if (index != -1) {
-      sourceStreams.splice(index, deleteCount = 1)
+      removeAt(sourceStreams, index)
       if (isStarted) {
         sourceStream.removeInternalObserver(observer = this)
       }
