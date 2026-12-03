@@ -1,8 +1,8 @@
 package com.raquo.airstream.core
 
+import com.raquo.airstream.util.CallbackRegistry
 import org.scalajs.dom
 
-import scala.collection.mutable
 import scala.scalajs.js
 
 sealed abstract class AirstreamError(message: String) extends Throwable(message)
@@ -106,7 +106,7 @@ object AirstreamError {
     *
     * Instead, we provide a similar Observer-based API as described below.
     */
-  private val unhandledErrorCallbacks = mutable.Buffer[Throwable => Unit]()
+  private val unhandledErrorCallbacks = new CallbackRegistry[Throwable](name = "unhandled error")
 
   /** Note: In IE, console is not defined unless the developer tools console is actually open.
     * Some test environments might be lacking the console as well (e.g. node.js without jsdom).
@@ -127,14 +127,8 @@ object AirstreamError {
     js.special.debugger()
   }
 
-  /** Note: this callback is allowed to throw, it is treated specially in
-    * `sendUnhandledError` such that other callbacks might not run after it.
-    * It's useful to fail tests in case of unhandled errors.
-    */
-  val unsafeRethrowErrorCallback: Throwable => Unit = { err =>
-    dom.console.warn("Using unsafe rethrow error callback. Note: other registered error callbacks might not run. Use with caution.")
-    throw err
-  }
+  /** See [[CallbackRegistry.unsafeRethrowErrorCallback]]. */
+  val unsafeRethrowErrorCallback: Throwable => Unit = CallbackRegistry.unsafeRethrowErrorCallback
 
   /** The safe way to rethrow an unhandled error */
   val delayedRethrowErrorCallback: Throwable => Unit = { err =>
@@ -142,32 +136,16 @@ object AirstreamError {
   }
 
   def registerUnhandledErrorCallback(fn: Throwable => Unit): Unit = {
-    unhandledErrorCallbacks.append(fn)
+    unhandledErrorCallbacks.register(fn)
   }
 
   def unregisterUnhandledErrorCallback(fn: Throwable => Unit): Unit = {
-    val ix = unhandledErrorCallbacks.indexOf(fn)
-    if (ix >= 0) {
-      unhandledErrorCallbacks.remove(ix)
-    } else {
-      throw new Exception("This function is not currently registered as unhandled error callback. Make sure you're not accidentally creating a new function value when calling this.")
-    }
+    unhandledErrorCallbacks.unregister(fn)
   }
 
   // @TODO[API,Integrity] How should we report errors here? Must make sure to not induce an infinite loop. Throw an error in a setTimeout?
   def sendUnhandledError(err: Throwable): Unit = {
-    unhandledErrorCallbacks.foreach { fn =>
-      try {
-        fn(err)
-      } catch {
-        case err: Throwable if fn == unsafeRethrowErrorCallback =>
-          // Note: this does not let other error callbacks execute
-          throw err
-        case err: Throwable =>
-          dom.console.warn("Error processing an unhandled error callback:")
-          js.timers.setTimeout(0)(throw err)
-      }
-    }
+    unhandledErrorCallbacks.send(err)
   }
 
   /** To remove console logger, call .unregisterUnhandledErrorCallback(consoleErrorCallback) */
