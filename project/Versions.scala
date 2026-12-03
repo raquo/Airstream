@@ -10,7 +10,7 @@ object Versions {
 
   val Tuplez = "0.4.0"
 
-  val Ew = "0.3.1"
+  val Ew = "0.3.2"
 
   // -- Test --
 
