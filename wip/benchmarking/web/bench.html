@@ -1,0 +1,244 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Splittable findUpdate bench</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { border: 1px solid #ccc; padding: 3px 8px; text-align: right; white-space: nowrap; }
+  th { background: #f4f4f4; }
+  td.l, th.l { text-align: left; }
+  tr.group td { border-top: 2px solid #888; }
+  .better { background: #d9f2d9; }
+  .worse { background: #f7d6d6; }
+  .meh { color: #888; }
+  #status { color: #666; margin-top: 6px; }
+  #warn { color: #b00; font-weight: bold; }
+  .small { color: #666; font-size: 12px; }
+</style>
+</head>
+<body>
+<h3>Airstream Splittable: findUpdate / findUpdateByIndex (fullLinkJS)</h3>
+<div id="ua" class="small"></div>
+<div id="iso" class="small"></div>
+<div id="warn"></div>
+<p>
+  <button id="play" style="font-size:20px;padding:8px 24px">▶ Run benchmark</button>
+  <button id="copy" disabled>Copy results as JSON</button>
+</p>
+<div class="small">
+  <b>old</b> = default map-based implementation (what every collection used before).
+  <b>new</b> = current Airstream implementation. <b>updated</b> = indexWhere + generic Buffer.updated (alternative, not used).
+  <br>Each row: median time per call for A and B, and the median of the per-pair B/A ratios, with the 25th–75th percentile range.
+  Green / red only when the whole 25–75% range is below / above 1. Rows with A = B are controls (A/A) that show the noise.
+</div>
+<div id="status">Click the button to start. Keep this tab in front while it runs (about 1 minute).</div>
+<table id="out">
+  <thead><tr>
+    <th class="l">Collection</th><th class="l">Op</th><th>Size</th><th class="l">Pos</th><th class="l">A</th><th class="l">B</th>
+    <th>A ns / call</th><th>B ns / call</th><th>B / A (median)</th><th>B / A (25–75%)</th><th>B faster</th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+<script src="main.js"></script>
+<script>
+  // ---- Config ----
+  const colls = ["Vector", "List", "ArrayBuffer", "SeqArrayBuffer", "JsArray"];
+  const collLabels = {
+    Vector: "Vector",
+    List: "List",
+    ArrayBuffer: "ArrayBuffer (as Buffer)",
+    SeqArrayBuffer: "ArrayBuffer (as collection.Seq)",
+    JsArray: "JsArray",
+    JsVector: "JsVector",
+  };
+  const sizes = [10, 100, 1000];
+  const scenarios = [];
+  for (const coll of colls) {
+    for (const size of sizes) {
+      for (const pos of ["first", "mid", "last", "none"]) {
+        scenarios.push({ coll, size, op: "find", pos, a: "old", b: "new" });
+      }
+      scenarios.push({ coll, size, op: "index", pos: "mid", a: "old", b: "new" });
+    }
+  }
+  // Controls: A/A (same code in both slots) shows the noise floor.
+  for (const coll of ["Vector", "List", "JsArray"]) {
+    scenarios.push({ coll, size: 100, op: "find", pos: "mid", a: "old", b: "old" });
+  }
+  // Alternative for Buffer: generic `updated` instead of clone + update.
+  for (const size of [100, 1000]) {
+    scenarios.push({ coll: "ArrayBuffer", size, op: "find", pos: "mid", a: "new", b: "updated" });
+  }
+
+  const targetSegmentMs = 4;  // each timed segment runs one variant for about this long
+  const pairsPerPass = 12;    // A/B pairs per scenario per pass; order alternates AB, BA, AB, ...
+  const passes = 2;           // pass 2 runs scenarios in reverse order
+  const maxUnits = 2000000;
+
+  // ---- Environment info ----
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") window.wasHidden = true; });
+  document.getElementById("ua").textContent = navigator.userAgent;
+  {
+    let minStep = Infinity;
+    for (let k = 0; k < 20; k++) {
+      const t0 = performance.now();
+      let t1 = t0;
+      while (t1 === t0) t1 = performance.now();
+      minStep = Math.min(minStep, t1 - t0);
+    }
+    window.timerStepMs = minStep;
+    document.getElementById("iso").textContent =
+      `crossOriginIsolated: ${self.crossOriginIsolated}, timer step: ${minStep < 0.1 ? (minStep * 1000).toFixed(1) + " µs" : minStep.toFixed(2) + " ms"}`;
+    if (minStep > 0.05) {
+      document.getElementById("warn").textContent =
+        `Timer step is ${minStep.toFixed(3)} ms, which is coarse relative to the ${targetSegmentMs} ms segments. Serve the page with serve.py (cross-origin isolation) for precise results.`;
+    }
+  }
+  if (typeof benchStart !== "function") {
+    document.getElementById("warn").textContent = "main.js is missing or failed to load. Run wip/benchmarking/build.sh first.";
+  }
+
+  // ---- Helpers ----
+  const yieldToBrowser = () => new Promise(r => setTimeout(r, 0));
+  const quantile = (xs, q) => {
+    const s = [...xs].sort((a, b) => a - b);
+    const pos = (s.length - 1) * q;
+    const lo = Math.floor(pos), hi = Math.ceil(pos);
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+  };
+  const fmtNs = ns => ns >= 1000 ? (ns / 1000).toFixed(2) + " µs" : ns.toFixed(ns >= 100 ? 0 : 1) + " ns";
+  const fmtRatio = r => (r >= 1 ? "+" : "") + ((r - 1) * 100).toFixed(1) + "%";
+  const status = text => { document.getElementById("status").textContent = text; };
+
+  // Double the units until the slower variant's segment takes at least 2x the target, so that
+  // the timer's rounding can't skew it, then scale down to the target.
+  async function calibrate(s) {
+    let units = 1;
+    let segMs = 0;
+    while (true) {
+      await yieldToBrowser();
+      segMs = Math.max(s.d.run(0, units), s.d.run(1, units));
+      if (segMs >= 2 * targetSegmentMs || units >= maxUnits) break;
+      units = Math.min(maxUnits, units * 2);
+    }
+    s.units = Math.max(1, Math.min(maxUnits, Math.round(units * targetSegmentMs / Math.max(segMs, 1e-3))));
+  }
+
+  async function runPairs(s, pairs) {
+    for (let p = 0; p < pairs; p++) {
+      await yieldToBrowser();
+      let tA, tB;
+      if ((s.ratios.length % 2) === 0) {
+        tA = s.d.run(0, s.units);
+        tB = s.d.run(1, s.units);
+      } else {
+        tB = s.d.run(1, s.units);
+        tA = s.d.run(0, s.units);
+      }
+      s.nsA.push(tA / s.units * 1e6);
+      s.nsB.push(tB / s.units * 1e6);
+      s.ratios.push(tB / tA);
+    }
+  }
+
+  function summary(s) {
+    if (!s.ratios || !s.ratios.length) return null;
+    const med = quantile(s.ratios, 0.5), p25 = quantile(s.ratios, 0.25), p75 = quantile(s.ratios, 0.75);
+    return {
+      coll: s.coll, size: s.size, op: s.op, pos: s.pos, a: s.a, b: s.b, units: s.units,
+      nsA: quantile(s.nsA, 0.5), nsB: quantile(s.nsB, 0.5),
+      ratio: med, ratioP25: p25, ratioP75: p75,
+      bFaster: s.ratios.filter(r => r < 1).length, pairs: s.ratios.length,
+    };
+  }
+
+  function render() {
+    const tbody = document.querySelector("#out tbody");
+    tbody.innerHTML = "";
+    let prevColl = null;
+    for (const s of scenarios) {
+      const r = summary(s);
+      const tr = document.createElement("tr");
+      if (s.coll !== prevColl) tr.className = "group";
+      prevColl = s.coll;
+      const base = `<td class="l">${collLabels[s.coll]}</td><td class="l">${s.op === "find" ? "findUpdate" : "findUpdateByIndex"}</td>` +
+        `<td>${s.size}</td><td class="l">${s.pos}</td><td class="l">${s.a}</td><td class="l">${s.b}</td>`;
+      if (!r) {
+        tr.innerHTML = base + `<td>…</td><td>…</td><td>…</td><td>…</td><td>…</td>`;
+      } else {
+        const cls = r.ratioP75 < 1 ? "better" : r.ratioP25 > 1 ? "worse" : "meh";
+        tr.innerHTML = base +
+          `<td>${fmtNs(r.nsA)}</td><td>${fmtNs(r.nsB)}</td>` +
+          `<td class="${cls}"><b>${fmtRatio(r.ratio)}</b> (×${(1 / r.ratio).toFixed(2)} speed)</td>` +
+          `<td class="${cls}">${fmtRatio(r.ratioP25)} … ${fmtRatio(r.ratioP75)}</td>` +
+          `<td>${r.bFaster} / ${r.pairs}</td>`;
+      }
+      tbody.appendChild(tr);
+    }
+  }
+  render();
+
+  document.getElementById("play").addEventListener("click", async () => {
+    const play = document.getElementById("play");
+    const copy = document.getElementById("copy");
+    play.disabled = true;
+    copy.disabled = true;
+    window.benchDone = false;
+    window.wasHidden = document.visibilityState !== "visible";
+    const t0 = performance.now();
+    for (const s of scenarios) {
+      s.d = benchStart(s.coll, s.size, s.op, s.pos, s.a, s.b);
+      s.nsA = []; s.nsB = []; s.ratios = [];
+    }
+    render();
+    // Two calibration rounds over all scenarios. The first one also warms up the JIT on all
+    // code paths, so that every scenario is measured in the same (mixed) JIT state.
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < scenarios.length; i++) {
+        status(`Calibrating (${round + 1}/2): ${i + 1} / ${scenarios.length}…`);
+        await calibrate(scenarios[i]);
+      }
+    }
+    for (let p = 0; p < passes; p++) {
+      const order = p % 2 === 0 ? scenarios : [...scenarios].reverse();
+      for (let i = 0; i < order.length; i++) {
+        status(`Pass ${p + 1}/${passes}: ${i + 1} / ${order.length}…`);
+        await runPairs(order[i], pairsPerPass);
+      }
+      render();
+    }
+    const secs = ((performance.now() - t0) / 1000).toFixed(0);
+    status(`Done in ${secs} s: ${passes * pairsPerPass} pairs of ~${targetSegmentMs} ms segments per row.` +
+      (window.wasHidden ? " ⚠️ The tab was hidden during the run, so the results may be off." : " The tab stayed visible throughout."));
+    window.benchResults = {
+      userAgent: navigator.userAgent,
+      crossOriginIsolated: self.crossOriginIsolated,
+      timerStepMs: window.timerStepMs,
+      wasHidden: !!window.wasHidden,
+      sinkType: benchSinkType(),
+      config: { targetSegmentMs, pairsPerPass, passes },
+      rows: scenarios.map(summary),
+    };
+    window.benchDone = true;
+    play.disabled = false;
+    copy.disabled = false;
+  });
+
+  document.getElementById("copy").addEventListener("click", async () => {
+    const text = JSON.stringify(window.benchResults, null, 1);
+    try {
+      await navigator.clipboard.writeText(text);
+      status("Copied results JSON to the clipboard.");
+    } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.rows = 10; ta.cols = 100;
+      document.body.appendChild(ta);
+      ta.select();
+      status("Couldn't access the clipboard: the JSON is in the text box at the bottom.");
+    }
+  });
+</script>
+</body>
+</html>

@@ -249,6 +249,35 @@ class SplittableSpec extends UnitSpec {
     owner.killSubscriptions()
   }
 
+  it("splitSeq Var of js.Array: stale write keeps the same array, so `distinct` does not emit") {
+    val owner = new TestableOwner
+    val foosVar = Var(js.Array(Foo("a", 1), Foo("b", 1), Foo("c", 1)))
+    var bVar: Var[Foo] = null
+    foosVar.splitSeq(_.id) { fooVar =>
+      if (fooVar.key == "b") {
+        bVar = fooVar
+      }
+      fooVar.key
+    }.foreach(_ => ())(owner)
+    var emitted = 0
+    var distinctEmitted = 0
+    foosVar.signal.foreach(_ => emitted += 1)(owner)
+    // js.Array has reference equality, so `distinct` only filters out the same instance
+    foosVar.signal.distinct.foreach(_ => distinctEmitted += 1)(owner)
+
+    val withoutB = js.Array(Foo("a", 1), Foo("c", 1))
+    foosVar.set(withoutB)
+    emitted = 0
+    distinctEmitted = 0
+
+    bVar.set(Foo("b", 2))
+
+    assert(foosVar.now() eq withoutB)
+    emitted shouldBe 1
+    distinctEmitted shouldBe 0
+    owner.killSubscriptions()
+  }
+
   it("splitSeqByIndex Var: stale write (index out of bounds) does not change the list, but the Var still emits") {
     val owner = new TestableOwner
     val foosVar = Var(List(Foo("a", 1), Foo("b", 1), Foo("c", 1)))
