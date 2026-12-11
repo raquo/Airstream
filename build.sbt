@@ -69,13 +69,20 @@ scalacOptions ++= {
   }
 }
 
-// Silence Scala 3 migration/lint warnings that are only noise in the test sources
-// (and that we don't migrate there, to avoid churn and keep 2.13 cross-compilation):
-//  - ScalaTest matchers used infix, e.g. `x shouldBe y` (would require backticking
-//    every assertion; the matchers are not declared `infix`)
+
 (Test / scalacOptions) ++= {
   if (scalaVersion.value.startsWith("3"))
     Seq(
+      // Generally, we have fatal warnings disabled in tests (too annoying),
+      // except for these specs that need to assert that there are no warnings.
+      // Note: Must come before the silencing rules below:
+      //       later -Wconf rules take precedence.
+      "-Wconf:src=.*/WithCurrentValueOfPatternMatchSpec\\.scala:e",
+
+      // Silence Scala 3 migration/lint warnings that are only noise in the test sources
+      // (and that we don't migrate there, to avoid churn and keep 2.13 cross-compilation):
+      //  - ScalaTest matchers used infix, e.g. `x shouldBe y` (would require backticking
+      //    every assertion; the matchers are not declared `infix`)
       "-Wconf:msg=is not declared infix:s",
     )
   else
