@@ -22,7 +22,7 @@ package-lock.json
 yarn.lock
 !website/yarn.lock
 
-.buildkit
+.wingnuts
 
 # Agents
 .claude/settings.local.json

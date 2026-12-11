@@ -1,6 +1,6 @@
 enablePlugins(ScalaJSPlugin)
 
-ThisBuild / buildKitDownloads := Seq(
+ThisBuild / wingnutsDownloads := Seq(
   _.fromGithubTag(
     repo = "raquo/scalafmt-config",
     filePath = ".scalafmt.shared.conf",
@@ -19,9 +19,9 @@ libraryDependencies ++= Seq(
 )
 
 // Auto-increment version for local development
-ThisBuild / version := buildKitDynVer.version.value
+ThisBuild / version := wingnutsDynVer.version.value
 
-ThisBuild / dynver := buildKitDynVer.dynver.value
+ThisBuild / dynver := wingnutsDynVer.dynver.value
 
 scalaVersion := Versions.Scala_3
 
@@ -188,7 +188,8 @@ Test / sourceGenerators += Def.task {
 
 // https://github.com/JetBrains/sbt-ide-settings
 SettingKey[Seq[File]]("ide-excluded-directories").withRank(KeyRanks.Invisible) := Seq(
-  ".buildkit", ".idea", ".metals", ".bloop", ".bsp",
+  ".claude",
+  ".wingnuts", ".idea", ".metals", ".bloop", ".bsp",
   "target", "project/target", "project/project/target", "project/project/project/target",
   "node_modules"
 ).map(file)
