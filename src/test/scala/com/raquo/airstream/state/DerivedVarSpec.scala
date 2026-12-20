@@ -537,4 +537,149 @@ class DerivedVarSpec extends UnitSpec with BeforeAndAfter {
     assert(d2.signal.now() == 140)
 
   }
+
+  it("zoomStrict is distinct by default, for both reads and writes") {
+
+    case class Person(name: String, age: Int)
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[Person]()
+    val nameEffects = mutable.Buffer[String]()
+
+    val parentVar = Var(Person("Alice", 20))
+    val nameVar = parentVar.zoomStrict(_.name)((p, name) => p.copy(name = name))(owner)
+
+    parentVar.signal.foreach(parentEffects += _)(owner)
+    nameVar.signal.foreach(nameEffects += _)(owner)
+
+    assert(parentEffects.toList == List(Person("Alice", 20)))
+    assert(nameEffects.toList == List("Alice"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Updating other fields does not trigger the zoomed var
+
+    parentVar.update(_.copy(age = 21))
+
+    assert(parentEffects.toList == List(Person("Alice", 21)))
+    assert(nameEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Updating the zoomed-in field triggers both
+
+    parentVar.update(_.copy(name = "Bob"))
+
+    assert(parentEffects.toList == List(Person("Bob", 21)))
+    assert(nameEffects.toList == List("Bob"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Writing the same value into the zoomed var does not update the parent var
+
+    nameVar.set("Bob")
+
+    assert(parentEffects.toList == Nil)
+    assert(nameEffects.toList == Nil)
+
+    // -- Writing a new value into the zoomed var updates both
+
+    nameVar.set("Carol")
+
+    assert(parentEffects.toList == List(Person("Carol", 21)))
+    assert(nameEffects.toList == List("Carol"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Errors are not distinct-ed by default
+
+    val err = new Exception("err")
+
+    parentVar.setError(err)
+    parentVar.setError(err)
+
+    // Each error goes to both foreach observers, plus the zoomed var's own owner-held Observer.empty
+    assert(errorEffects.toList == List.fill(6)(Effect("unhandled", err)))
+    errorEffects.clear()
+
+    assert(nameVar.tryNow() == Failure(err))
+    assert(parentEffects.toList == Nil)
+    assert(nameEffects.toList == Nil)
+
+    owner.killSubscriptions()
+  }
+
+  it("zoomStrict with distinctOp = identity emits and writes everything") {
+
+    case class State(items: mutable.Buffer[Int], counter: Int)
+
+    val owner = new TestableOwner
+
+    val itemsEffects = mutable.Buffer[List[Int]]()
+    val distinctItemsEffects = mutable.Buffer[List[Int]]()
+
+    val parentVar = Var(State(mutable.Buffer(1, 2), counter = 0))
+
+    // #Note: Scala 2 needs the explicit type param to infer distinctOp's type
+    val itemsVar = parentVar.zoomStrict[mutable.Buffer[Int]](_.items, distinctOp = identity)((s, items) => s.copy(items = items))(owner)
+    val distinctItemsVar = parentVar.zoomStrict(_.items)((s, items) => s.copy(items = items))(owner)
+
+    itemsVar.signal.foreach(itemsEffects += _.toList)(owner)
+    distinctItemsVar.signal.foreach(distinctItemsEffects += _.toList)(owner)
+
+    itemsEffects.clear()
+    distinctItemsEffects.clear()
+
+    // -- Reads
+
+    parentVar.update(_.copy(counter = 1))
+
+    assert(itemsEffects.toList == List(List(1, 2)))
+    assert(distinctItemsEffects.toList == Nil) // same instance, filtered out
+    itemsEffects.clear()
+
+    // -- Writes: in-place mutation, written back into the var
+
+    itemsVar.update { items => items += 3; items }
+
+    assert(itemsEffects.toList == List(List(1, 2, 3)))
+    assert(distinctItemsEffects.toList == Nil) // same instance, filtered out
+    itemsEffects.clear()
+
+    distinctItemsVar.update { items => items += 4; items }
+
+    assert(parentVar.now().items.toList == List(1, 2, 3, 4)) // mutated in place
+    assert(itemsEffects.toList == Nil) // but the write was filtered out, so parent did not emit
+    assert(distinctItemsEffects.toList == Nil)
+
+    owner.killSubscriptions()
+  }
+
+  it("zoomStrict with throwing distinctOp writes the error into the parent var") {
+
+    case class Person(name: String)
+
+    val owner = new TestableOwner
+
+    val parentVar = Var(Person("Alice"))
+    val err = new Exception("bad key")
+
+    val nameVar = parentVar.zoomStrict[String](
+      _.name,
+      distinctOp = _.distinctBy(name => if (name.isEmpty) throw err else name)
+    )(
+      (p, name) => p.copy(name = name)
+    )(owner)
+
+    nameVar.set("")
+
+    assert(parentVar.tryNow() == Failure(err))
+    assert(nameVar.tryNow() == Failure(err))
+
+    // The error reaches the owner-held Observer.empty of nameVar, which reports it as unhandled
+    assert(errorEffects.toList == List(Effect("unhandled", err)))
+    errorEffects.clear()
+
+    owner.killSubscriptions()
+  }
 }

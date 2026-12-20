@@ -1,10 +1,10 @@
 package com.raquo.airstream.distinct
 
 import com.raquo.airstream.UnitSpec
-import com.raquo.airstream.core.Observer
+import com.raquo.airstream.core.{Observer, Signal}
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
-import com.raquo.airstream.state.Var
+import com.raquo.airstream.state.{StrictSignal, Var}
 
 import scala.collection.mutable
 import scala.util.{Failure, Success}
@@ -382,5 +382,117 @@ class DistinctSpec extends UnitSpec {
     )
 
     errorEffects.clear()
+  }
+
+  it("Signal.zoom: map + distinct") {
+
+    case class Person(name: String, age: Int)
+
+    implicit val testOwner: TestableOwner = new TestableOwner
+
+    val effects = mutable.Buffer[Effect[String]]()
+
+    val bus = new EventBus[Person]
+    val nameSignal: Signal[String] = bus.events.startWith(Person("Alice", 20)).zoom(_.name)
+
+    nameSignal.foreach(effects += Effect("name", _))
+
+    assertEquals(effects.toList, List(Effect("name", "Alice")))
+    effects.clear()
+
+    bus.emit(Person("Alice", 21))
+
+    assertEquals(effects.toList, Nil)
+
+    bus.emit(Person("Bob", 21))
+
+    assertEquals(effects.toList, List(Effect("name", "Bob")))
+    effects.clear()
+
+    bus.emit(Person("Bob", 22))
+
+    assertEquals(effects.toList, Nil)
+
+    testOwner.killSubscriptions()
+  }
+
+  it("StrictSignal.zoom: map + distinct, returns StrictSignal") {
+
+    case class Person(name: String, age: Int)
+
+    implicit val testOwner: TestableOwner = new TestableOwner
+
+    val effects = mutable.Buffer[Effect[String]]()
+
+    val personVar = Var(Person("Alice", 20))
+    val nameSignal: StrictSignal[String] = personVar.signal.zoom(_.name)
+
+    // Lazy evaluation, like StrictSignal.map
+    assertEquals(nameSignal.now(), "Alice")
+
+    nameSignal.foreach(effects += Effect("name", _))
+
+    assertEquals(effects.toList, List(Effect("name", "Alice")))
+    effects.clear()
+
+    personVar.update(_.copy(age = 21))
+
+    assertEquals(effects.toList, Nil)
+    assertEquals(nameSignal.now(), "Alice")
+
+    personVar.update(_.copy(name = "Bob"))
+
+    assertEquals(effects.toList, List(Effect("name", "Bob")))
+    assertEquals(nameSignal.now(), "Bob")
+    effects.clear()
+
+    testOwner.killSubscriptions()
+  }
+
+  it("Signal.zoom with custom distinctOp") {
+
+    case class Person(name: String, age: Int)
+
+    implicit val testOwner: TestableOwner = new TestableOwner
+
+    val effects = mutable.Buffer[Effect[String]]()
+    val allEffects = mutable.Buffer[Effect[mutable.Buffer[Int]]]()
+
+    val personVar = Var(Person("Alice", 20))
+
+    // #Note: Scala 2 needs the explicit type param to infer distinctOp lambda's type
+    personVar.signal
+      .zoom[String](_.name, distinctOp = _.distinctBy(_.toLowerCase))
+      .foreach(effects += Effect("name", _))
+
+    assertEquals(effects.toList, List(Effect("name", "Alice")))
+    effects.clear()
+
+    personVar.update(_.copy(name = "ALICE"))
+
+    assertEquals(effects.toList, Nil)
+
+    personVar.update(_.copy(name = "Bob"))
+
+    assertEquals(effects.toList, List(Effect("name", "Bob")))
+    effects.clear()
+
+    // -- distinctOp = identity: emit everything, e.g. for mutable values
+
+    val items = mutable.Buffer(1, 2)
+    val stateVar = Var((items, 0))
+
+    stateVar.signal
+      .zoom[mutable.Buffer[Int]](_._1, distinctOp = identity)
+      .foreach(allEffects += Effect("items", _))
+
+    allEffects.clear()
+
+    stateVar.update { case (items, counter) => items += 3; (items, counter + 1) }
+
+    assertEquals(allEffects.toList, List(Effect("items", items)))
+    assertEquals(items.toList, List(1, 2, 3))
+
+    testOwner.killSubscriptions()
   }
 }

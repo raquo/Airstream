@@ -4,6 +4,7 @@ import com.raquo.airstream.core.{AirstreamError, Named, Observer, Signal, Sink, 
 import com.raquo.airstream.core.AirstreamError.VarError
 import com.raquo.airstream.core.Source.SignalSource
 import com.raquo.airstream.distinct.DistinctOps
+import com.raquo.airstream.distinct.DistinctOps.DistinctOp
 import com.raquo.airstream.extensions.OptionVar
 import com.raquo.airstream.ownership.Owner
 import com.raquo.airstream.split.SplittableSeqVar
@@ -91,7 +92,7 @@ with Named {
     * in the parent Var, for example:
     *
     * {{{
-    * val fieldVar = formStateVar.zoomLazy(_.field1) {
+    * val fieldVar = formStateVar.zoom(_.field1) {
     *   (formState, newFieldValue) => formState.copy(field1 = newFieldValue)
     * }
     * fieldVar.set(newFieldValue) // updates both fieldVar and formStateVar
@@ -107,14 +108,76 @@ with Named {
     *
     * Note: if you update a lazy derived Var's value, it is
     * not set directly. Instead, you're updating the parent Var,
-    * and it propagates from there (lazily, in case of zoomLazy).
+    * and it propagates from there (lazily).
     *
     * Note: `in` and `out` functions should be free of side effects,
     * as they may not get called if the Var's value is not observed.
+    *
+    * By default, the zoomed Var is distinct-ed with `_.distinct`, both for
+    * reads and writes:
+    *  - the zoomed Var's signal only emits when the zoomed-in value changes,
+    *    not every time any part of the parent Var changes.
+    *  - writing a value that is the same as the zoomed Var's current value
+    *    does not update the parent Var.
+    *  - Note: having a loose `distinctOp` like `_.distinctBy(_.toLowerCase)`
+    *    can cause the parent Var and zoomed Var values to drift when compared
+    *    by `==`, but they remain matching in terms of the custom `distinctOp`.
+    *  - Note: in Scala 2, when passing `distinctOp`, you need to specify
+    *    the type param, e.g. `zoom[String](_.name, _.distinctByRef)(...)`
+    *
+    * You can disable `distinctOp` by passing `identity` or just calling [[zoomNoDistinct]].
     */
-  def zoom[B](in: A => B)(out: (A, B) => A): Var[B] = {
+  def zoom[B](
+    in: A => B,
+    distinctOp: DistinctOp[B] = (_: DistinctOps.Ops[B]).distinct
+  )(
+    out: (A, B) => A
+  ): Var[B] = {
+    // The distinct layer is an implementation detail, so we name the result
+    // `parent.zoom` rather than `parent.zoom.distinct*`
+    zoomWithSuffix(in, out, displayNameSuffix = ".zoom")
+      .distinctTryWithSuffix(distinctOp(new DistinctOps.Ops[B]), displayNameSuffix = "")
+  }
+
+  /** Like [[zoom]], but without the default `_.distinct` filter: the zoomed Var
+    * emits every time the parent Var emits, and every write into the zoomed Var
+    * updates the parent Var. Use this when the zoomed-in value is mutable.
+    *
+    * Same as `zoom(in, distinctOp = identity)(out)`.
+    */
+  def zoomNoDistinct[B](in: A => B)(out: (A, B) => A): Var[B] = {
+    zoomWithSuffix(in, out, displayNameSuffix = ".zoomNoDistinct")
+  }
+
+  /** Create a strictly evaluated [[DerivedVar]]. See also: [[zoom]].
+    *
+    * Like [[zoom]], this applies `distinctOp` to the derived Var's reads and writes.
+    * Defaults to `_.distinct`.
+    */
+  def zoomStrict[B](
+    in: A => B,
+    distinctOp: DistinctOp[B] = (_: DistinctOps.Ops[B]).distinct
+  )(
+    out: (A, B) => A
+  )(implicit owner: Owner
+  ): Var[B] = {
+    // The distinct layer is an implementation detail, see `zoom`
+    new DerivedVar[A, B](this, in, out, owner, displayNameSuffix = ".zoomStrict")
+      .distinctTryWithSuffix(distinctOp(new DistinctOps.Ops[B]), displayNameSuffix = "")
+  }
+
+  @deprecated("Use Var.zoom – it works like Var.zoomLazy used to. Note: the previous version of Var.zoom which required an Owner was renamed to `zoomStrict`", since = "18.0.0-M3")
+  def zoomLazy[B](in: A => B)(out: (A, B) => A): Var[B] = {
+    zoom(in)(out)
+  }
+
+  private def zoomWithSuffix[B](
+    in: A => B,
+    out: (A, B) => A,
+    displayNameSuffix: String
+  ): Var[B] = {
     val zoomedSignal = LazyStrictSignal.mapSignal(
-      signal, in, displayName, displayNameSuffix = ".zoom.signal"
+      signal, in, displayName, displayNameSuffix = displayNameSuffix + ".signal"
     )
     new LazyDerivedVar[A, B](
       parent = this,
@@ -122,18 +185,8 @@ with Named {
       updateParent = LazyDerivedVar.standardErrorsF { (currValue, nextZoomedValue) =>
         Some(out(currValue, nextZoomedValue))
       },
-      displayNameSuffix = ".zoom"
+      displayNameSuffix = displayNameSuffix
     )
-  }
-
-  /** Create a strictly evaluated [[DerivedVar]]. See also: [[zoom]]. */
-  def zoomStrict[B](in: A => B)(out: (A, B) => A)(implicit owner: Owner): Var[B] = {
-    new DerivedVar[A, B](this, in, out, owner, displayNameSuffix = ".zoomStrict")
-  }
-
-  @deprecated("Use Var.zoom – it works like Var.zoomLazy used to. Note: the previous version of Var.zoom which required an Owner was renamed to `zoomStrict`", since = "18.0.0-M3")
-  def zoomLazy[B](in: A => B)(out: (A, B) => A): Var[B] = {
-    zoom(in)(out)
   }
 
   /** Create a derived Var with an isomorphic transformation, for example
@@ -175,12 +228,19 @@ with Named {
     * See other distinct* operators in [[DistinctOps]].
     */
   override def distinctTry(isSame: (Try[A], Try[A]) => Boolean): Var[A] = {
+    distinctTryWithSuffix(isSame, displayNameSuffix = ".distinct*")
+  }
+
+  protected def distinctTryWithSuffix(
+    isSame: (Try[A], Try[A]) => Boolean,
+    displayNameSuffix: String
+  ): Var[A] = {
     val distinctSignal = LazyStrictSignal.distinctSignal(
       parentSignal = signal,
       isSame = isSame,
       resetOnStop = false,
       parentDisplayName = displayName,
-      displayNameSuffix = ".distinct*.signal"
+      displayNameSuffix = displayNameSuffix + ".signal"
     )
     new LazyDerivedVar[A, A](
       parent = this,
@@ -191,7 +251,7 @@ with Named {
         } else {
           Some(nextValue)
         },
-      displayNameSuffix = ".distinct*"
+      displayNameSuffix = displayNameSuffix
     )
   }
 

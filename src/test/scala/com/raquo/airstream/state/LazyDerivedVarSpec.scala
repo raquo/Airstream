@@ -1026,4 +1026,445 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
     assert(d2.signal.now() == 140)
 
   }
+
+  it("zoom is distinct by default, for both reads and writes") {
+
+    case class Person(name: String, age: Int)
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[Person]()
+    val nameEffects = mutable.Buffer[String]()
+
+    val parentVar = Var(Person("Alice", 20))
+    val nameVar = parentVar.zoom(_.name)((p, name) => p.copy(name = name))
+
+    parentVar.signal.foreach(parentEffects += _)(owner)
+    nameVar.signal.foreach(nameEffects += _)(owner)
+
+    assert(parentEffects.toList == List(Person("Alice", 20)))
+    assert(nameEffects.toList == List("Alice"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Updating other fields does not trigger the zoomed var
+
+    parentVar.update(_.copy(age = 21))
+
+    assert(parentEffects.toList == List(Person("Alice", 21)))
+    assert(nameEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Setting the same value into the parent does not trigger the zoomed var
+
+    parentVar.set(Person("Alice", 21))
+
+    assert(parentEffects.toList == List(Person("Alice", 21)))
+    assert(nameEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Updating the zoomed-in field triggers both
+
+    parentVar.update(_.copy(name = "Bob"))
+
+    assert(parentEffects.toList == List(Person("Bob", 21)))
+    assert(nameEffects.toList == List("Bob"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Writing the same value into the zoomed var does not update the parent var
+
+    nameVar.set("Bob")
+
+    assert(parentEffects.toList == Nil)
+    assert(nameEffects.toList == Nil)
+
+    // -- Writing a new value into the zoomed var updates both
+
+    nameVar.set("Carol")
+
+    assert(parentEffects.toList == List(Person("Carol", 21)))
+    assert(nameEffects.toList == List("Carol"))
+    parentEffects.clear()
+    nameEffects.clear()
+
+    assert(parentVar.now() == Person("Carol", 21))
+    assert(nameVar.now() == "Carol")
+
+    // -- Errors are not distinct-ed by default
+
+    val err = new Exception("err")
+
+    nameVar.setError(err)
+    assert(parentVar.tryNow() == Failure(err))
+    assert(nameVar.tryNow() == Failure(err))
+
+    // The error goes through to both signals' (foreach) observers, which report it as unhandled
+    assert(errorEffects.toList == List.fill(2)(Effect("unhandled", err)))
+    errorEffects.clear()
+
+    // Same error again – not filtered out by distinct
+    parentVar.setError(err)
+    assert(errorEffects.toList == List.fill(2)(Effect("unhandled", err)))
+    errorEffects.clear()
+
+    assert(parentEffects.toList == Nil)
+    assert(nameEffects.toList == Nil)
+
+    owner.killSubscriptions()
+  }
+
+  it("zoom with custom distinctOp") {
+
+    case class Person(name: String, age: Int)
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[Person]()
+    val nameEffects = mutable.Buffer[String]()
+
+    val parentVar = Var(Person("Alice", 20))
+    // #Note: Scala 2 needs the explicit type param to infer distinctOp lambda's type
+    val nameVar = parentVar.zoom[String](
+      _.name,
+      distinctOp = _.distinctBy(_.toLowerCase)
+    )(
+      (p, name) => p.copy(name = name)
+    )
+
+    parentVar.signal.foreach(parentEffects += _)(owner)
+    nameVar.signal.foreach(nameEffects += _)(owner)
+
+    parentEffects.clear()
+    nameEffects.clear()
+
+    // -- Reads
+
+    parentVar.update(_.copy(name = "ALICE"))
+
+    assert(parentEffects.toList == List(Person("ALICE", 20)))
+    assert(nameEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Writes
+
+    nameVar.set("alice")
+
+    assert(parentEffects.toList == Nil)
+    assert(nameEffects.toList == Nil)
+
+    nameVar.set("Bob")
+
+    assert(parentEffects.toList == List(Person("Bob", 20)))
+    assert(nameEffects.toList == List("Bob"))
+
+    owner.killSubscriptions()
+  }
+
+  it("zoom with distinctOp = identity emits and writes everything") {
+
+    // This is how you'd zoom into mutable values that are updated in-place.
+
+    case class State(items: mutable.Buffer[Int], counter: Int)
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[Int]()
+    val itemsEffects = mutable.Buffer[List[Int]]()
+    val distinctItemsEffects = mutable.Buffer[List[Int]]()
+
+    val parentVar = Var(State(mutable.Buffer(1, 2), counter = 0))
+
+    val distinctItemsVar = parentVar.zoom(_.items)((s, items) => s.copy(items = items))
+    val itemsVar = parentVar.zoom[mutable.Buffer[Int]](_.items, distinctOp = identity)((s, items) => s.copy(items = items))
+
+    parentVar.signal.foreach(s => parentEffects += s.counter)(owner)
+    itemsVar.signal.foreach(itemsEffects += _.toList)(owner)
+    distinctItemsVar.signal.foreach(distinctItemsEffects += _.toList)(owner)
+
+    parentEffects.clear()
+    itemsEffects.clear()
+    distinctItemsEffects.clear()
+
+    // -- Reads
+
+    parentVar.update(_.copy(counter = 1))
+
+    assert(parentEffects.toList == List(1))
+    assert(itemsEffects.toList == List(List(1, 2)))
+    assert(distinctItemsEffects.toList == Nil) // same instance, filtered out
+    parentEffects.clear()
+    itemsEffects.clear()
+
+    // -- Writes: in-place mutation, written back into the var
+
+    itemsVar.update { items => items += 3; items }
+
+    assert(parentEffects.toList == List(1))
+    assert(itemsEffects.toList == List(List(1, 2, 3)))
+
+    // The default distinct filters out in-place updates, because the value
+    // is always the same instance, so it's always equal to itself.
+    assert(distinctItemsEffects.toList == Nil)
+    distinctItemsVar.update { items => items += 4; items }
+    assert(distinctItemsEffects.toList == Nil)
+    assert(parentVar.now().items.toList == List(1, 2, 3, 4)) // mutated, but parent was not notified
+    assert(parentEffects.toList == List(1))
+
+    owner.killSubscriptions()
+  }
+
+  it("zoom into elements of a Var of mutable Buffer") {
+
+    // The default distinct works fine here: it compares the zoomed-in
+    // (immutable) elements, not the mutable buffer itself.
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[List[Int]]()
+    val firstEffects = mutable.Buffer[Int]()
+
+    val itemsVar = Var(mutable.Buffer(1, 2, 3))
+    val firstVar = itemsVar.zoom(_.head) { (items, v) =>
+      items(0) = v
+      items
+    }
+
+    itemsVar.signal.foreach(parentEffects += _.toList)(owner)
+    firstVar.signal.foreach(firstEffects += _)(owner)
+
+    assert(parentEffects.toList == List(List(1, 2, 3)))
+    assert(firstEffects.toList == List(1))
+    parentEffects.clear()
+    firstEffects.clear()
+
+    // -- In-place update of the zoomed-in element
+
+    itemsVar.update { items => items(0) = 10; items }
+
+    assert(parentEffects.toList == List(List(10, 2, 3)))
+    assert(firstEffects.toList == List(10))
+    parentEffects.clear()
+    firstEffects.clear()
+
+    // -- In-place update of another element
+
+    itemsVar.update { items => items(1) = 20; items }
+
+    assert(parentEffects.toList == List(List(10, 20, 3)))
+    assert(firstEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Write into the zoomed var
+
+    firstVar.set(30)
+
+    assert(parentEffects.toList == List(List(30, 20, 3)))
+    assert(firstEffects.toList == List(30))
+    parentEffects.clear()
+    firstEffects.clear()
+
+    // -- Write the same value into the zoomed var
+
+    firstVar.set(30)
+
+    assert(parentEffects.toList == Nil)
+    assert(firstEffects.toList == Nil)
+
+    owner.killSubscriptions()
+  }
+
+  it("zoom into keys of a Var of mutable Map") {
+
+    // The default distinct works fine here: it compares the zoomed-in
+    // (immutable) values, not the mutable map itself.
+
+    val owner = new TestableOwner
+
+    val parentEffects = mutable.Buffer[Map[String, Int]]()
+    val aEffects = mutable.Buffer[Option[Int]]()
+
+    val mapVar = Var(mutable.Map("a" -> 1, "b" -> 2))
+    val aVar = mapVar.zoom(_.get("a")) { (m, maybeV) =>
+      maybeV match {
+        case Some(v) => m.update("a", v)
+        case None => m.remove("a")
+      }
+      m
+    }
+
+    mapVar.signal.foreach(parentEffects += _.toMap)(owner)
+    aVar.signal.foreach(aEffects += _)(owner)
+
+    assert(parentEffects.toList == List(Map("a" -> 1, "b" -> 2)))
+    assert(aEffects.toList == List(Some(1)))
+    parentEffects.clear()
+    aEffects.clear()
+
+    // -- In-place update of the zoomed-in key
+
+    mapVar.update { m => m.update("a", 10); m }
+
+    assert(parentEffects.toList == List(Map("a" -> 10, "b" -> 2)))
+    assert(aEffects.toList == List(Some(10)))
+    parentEffects.clear()
+    aEffects.clear()
+
+    // -- In-place update of another key
+
+    mapVar.update { m => m.update("b", 20); m }
+
+    assert(parentEffects.toList == List(Map("a" -> 10, "b" -> 20)))
+    assert(aEffects.toList == Nil)
+    parentEffects.clear()
+
+    // -- Write into the zoomed var
+
+    aVar.set(None)
+
+    assert(parentEffects.toList == List(Map("b" -> 20)))
+    assert(aEffects.toList == List(None))
+    parentEffects.clear()
+    aEffects.clear()
+
+    // -- Write the same value into the zoomed var
+
+    aVar.set(None)
+
+    assert(parentEffects.toList == Nil)
+    assert(aEffects.toList == Nil)
+
+    // --
+
+    aVar.set(Some(30))
+
+    assert(parentEffects.toList == List(Map("a" -> 30, "b" -> 20)))
+    assert(aEffects.toList == List(Some(30)))
+
+    owner.killSubscriptions()
+  }
+
+  it("zoomNoDistinct into a bundle of mutable Maps") {
+
+    case class Bundle(
+      names: mutable.Map[Int, String],
+      scores: mutable.Map[Int, Int]
+    )
+
+    val owner = new TestableOwner
+
+    val bundleEffects = mutable.Buffer[(Map[Int, String], Map[Int, Int])]()
+    val namesEffects = mutable.Buffer[Map[Int, String]]()
+    val name1Effects = mutable.Buffer[Option[String]]()
+    val scoresEffects = mutable.Buffer[Map[Int, Int]]()
+    val distinctNamesEffects = mutable.Buffer[Map[Int, String]]()
+    val distinctName1Effects = mutable.Buffer[Option[String]]()
+
+    def clearEffects(): Unit = {
+      bundleEffects.clear()
+      namesEffects.clear()
+      name1Effects.clear()
+      scoresEffects.clear()
+      distinctNamesEffects.clear()
+      distinctName1Effects.clear()
+    }
+
+    def updateName1(names: mutable.Map[Int, String], maybeName: Option[String]): mutable.Map[Int, String] = {
+      maybeName match {
+        case Some(name) => names.update(1, name)
+        case None => names.remove(1)
+      }
+      names
+    }
+
+    val bundleVar = Var(Bundle(
+      names = mutable.Map(1 -> "Alice", 2 -> "Bob"),
+      scores = mutable.Map(1 -> 10, 2 -> 20)
+    ))
+
+    val namesVar = bundleVar.zoomNoDistinct(_.names)((b, names) => b.copy(names = names))
+    val scoresVar = bundleVar.zoomNoDistinct(_.scores)((b, scores) => b.copy(scores = scores))
+
+    // Zooming deeper into an immutable value is fine with the default distinct
+    val name1Var = namesVar.zoom(_.get(1))(updateName1)
+
+    // For comparison: regular zoom into a mutable Map – does not see in-place updates
+    val distinctNamesVar = bundleVar.zoom(_.names)((b, names) => b.copy(names = names))
+    val distinctName1Var = distinctNamesVar.zoom(_.get(1))(updateName1)
+
+    bundleVar.signal.foreach(b => bundleEffects += ((b.names.toMap, b.scores.toMap)))(owner)
+    namesVar.signal.foreach(namesEffects += _.toMap)(owner)
+    name1Var.signal.foreach(name1Effects += _)(owner)
+    scoresVar.signal.foreach(scoresEffects += _.toMap)(owner)
+    distinctNamesVar.signal.foreach(distinctNamesEffects += _.toMap)(owner)
+    distinctName1Var.signal.foreach(distinctName1Effects += _)(owner)
+
+    assert(name1Effects.toList == List(Some("Alice")))
+    assert(distinctName1Effects.toList == List(Some("Alice")))
+    clearEffects()
+
+    // -- In-place update of names via namesVar
+
+    namesVar.update { names => names.update(1, "Alex"); names }
+
+    assert(bundleEffects.toList == List((Map(1 -> "Alex", 2 -> "Bob"), Map(1 -> 10, 2 -> 20))))
+    assert(namesEffects.toList == List(Map(1 -> "Alex", 2 -> "Bob")))
+    assert(name1Effects.toList == List(Some("Alex")))
+    // No distinct: scoresVar emits on any bundle update, even if scores did not change
+    assert(scoresEffects.toList == List(Map(1 -> 10, 2 -> 20)))
+    // Regular zoom: in-place update is filtered out, so the nested var is stale too
+    assert(distinctNamesEffects.toList == Nil)
+    assert(distinctName1Effects.toList == Nil)
+    assert(distinctName1Var.now() == Some("Alice")) // stale!
+    clearEffects()
+
+    // -- Write via the nested zoomed var
+
+    name1Var.set(Some("Carol"))
+
+    assert(bundleEffects.toList == List((Map(1 -> "Carol", 2 -> "Bob"), Map(1 -> 10, 2 -> 20))))
+    assert(namesEffects.toList == List(Map(1 -> "Carol", 2 -> "Bob")))
+    assert(name1Effects.toList == List(Some("Carol")))
+    assert(scoresEffects.toList == List(Map(1 -> 10, 2 -> 20)))
+    assert(distinctNamesEffects.toList == Nil)
+    assert(distinctName1Effects.toList == Nil)
+    clearEffects()
+
+    // -- Write the same value via the nested zoomed var – filtered by its default distinct
+
+    name1Var.set(Some("Carol"))
+
+    assert(bundleEffects.toList == Nil)
+    assert(namesEffects.toList == Nil)
+    assert(name1Effects.toList == Nil)
+
+    // -- In-place update of another key in names
+
+    namesVar.update { names => names.update(2, "Bert"); names }
+
+    assert(bundleEffects.toList == List((Map(1 -> "Carol", 2 -> "Bert"), Map(1 -> 10, 2 -> 20))))
+    assert(namesEffects.toList == List(Map(1 -> "Carol", 2 -> "Bert")))
+    assert(name1Effects.toList == Nil) // name 1 did not change
+    clearEffects()
+
+    // -- In-place update of scores via scoresVar
+
+    scoresVar.update { scores => scores.update(1, 100); scores }
+
+    assert(bundleEffects.toList == List((Map(1 -> "Carol", 2 -> "Bert"), Map(1 -> 100, 2 -> 20))))
+    assert(scoresEffects.toList == List(Map(1 -> 100, 2 -> 20)))
+    assert(namesEffects.toList == List(Map(1 -> "Carol", 2 -> "Bert"))) // No distinct
+    assert(name1Effects.toList == Nil)
+    clearEffects()
+
+    // -- Remove key via the nested zoomed var
+
+    name1Var.set(None)
+
+    assert(bundleEffects.toList == List((Map(2 -> "Bert"), Map(1 -> 100, 2 -> 20))))
+    assert(name1Effects.toList == List(None))
+    assert(bundleVar.now().names.toMap == Map(2 -> "Bert"))
+
+    owner.killSubscriptions()
+  }
 }

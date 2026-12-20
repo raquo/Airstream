@@ -4,7 +4,7 @@ import com.raquo.airstream.core.{AirstreamError, EventStream, Observable, Observ
 import com.raquo.airstream.core.AirstreamError.DebugError
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
-import com.raquo.airstream.state.{Val, Var}
+import com.raquo.airstream.state.{DerivedVar, Val, Var}
 import org.scalatest.BeforeAndAfter
 
 import scala.collection.mutable
@@ -852,9 +852,22 @@ class DebugSpec extends UnitSpec with BeforeAndAfter {
     // --
 
     val _var = Var(1)
-    val _derived = _var.zoomStrict(x => x)((acc, x) => x)
+    // #Note: zoomStrict adds a distinct layer on top of DerivedVar, so we test DerivedVar directly
+    //  - The distinct layer's signal name does not follow the zoomed var's display name yet.
+    val _derived = new DerivedVar[Int, Int](_var, x => x, (acc, x) => x, owner, displayNameSuffix = ".zoomStrict")
+    val _distinctDerived = _var.zoomStrict(x => x)((acc, x) => x)
+    val _zoomed = _var.zoom(x => x)((acc, x) => x)
+    val _zoomedNoDistinct = _var.zoomNoDistinct(x => x)((acc, x) => x)
 
     assert(_var.displayName.startsWith("SourceVar@"))
+    // The default distinct layer is not mentioned in display names
+    assertEquals(_distinctDerived.displayName, _var.displayName + ".zoomStrict")
+    assert(_distinctDerived.signal.displayName.startsWith(_var.displayName + ".zoomStrict.signal@"))
+    assertEquals(_zoomed.displayName, _var.displayName + ".zoom")
+    assert(_zoomed.signal.displayName.startsWith(_var.displayName + ".zoom.signal@"))
+    assertEquals(_zoomedNoDistinct.displayName, _var.displayName + ".zoomNoDistinct")
+    assert(_zoomedNoDistinct.signal.displayName.startsWith(_var.displayName + ".zoomNoDistinct.signal@"))
+    assertEquals(_zoomed.distinct.displayName, _var.displayName + ".zoom.distinct*")
     assertEquals(_var.signal.displayName, _var.displayName + ".signal")
     assertEquals(_derived.displayName, _var.displayName + ".zoomStrict")
     assertEquals(_derived.signal.displayName, _derived.displayName + ".signal")

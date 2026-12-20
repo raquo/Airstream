@@ -47,4 +47,43 @@ class Scala3SyntaxSpec extends UnitSpec {
     }
     // format: on
   }
+
+  it("Var.zoom distinctOp type inference (Scala 3 only)") {
+    case class Form(name: String, tags: List[String])
+    val formVar = Var(Form("a", Nil))
+    // Scala 2 needs `zoom[String]` / `zoom[List[String]]` here, Scala 3 does not.
+    val nameVar =
+      formVar.zoom(_.name, distinctOp = _.distinctBy(_.toLowerCase)) {
+        (f, n) => f.copy(name = n)
+      }
+    val tagsVar =
+      formVar.zoom(_.tags, distinctOp = identity) {
+        (f, t) => f.copy(tags = t)
+      }
+    val owner = new TestableOwner
+
+    val strictNameVar = formVar
+      .zoomStrict(_.name, distinctOp = _.distinctBy(_.toLowerCase)) {
+        (f, n) => f.copy(name = n)
+      }(owner)
+    val strictTagsVar =
+      formVar.zoomStrict(_.tags, distinctOp = identity) {
+        (f, t) => f.copy(tags = t)
+      }(owner)
+
+    nameVar.set("b")
+    tagsVar.set(List("x"))
+
+    assertEquals(formVar.now(), Form("b", List("x")))
+    assertEquals(nameVar.now(), "b")
+
+    val nameSignal = formVar.signal.zoom(_.name, distinctOp = _.distinctBy(_.toLowerCase))
+    assertEquals(nameSignal.now(), "b")
+
+    strictNameVar.set("c")
+    strictTagsVar.set(List("y"))
+
+    assertEquals(formVar.now(), Form("c", List("y")))
+    owner.killSubscriptions()
+  }
 }
