@@ -3,6 +3,7 @@ package com.raquo.airstream.state
 import com.raquo.airstream.core.{RecoverOps, Signal}
 import com.raquo.airstream.debug.{Debugger, DebugSignalOps}
 import com.raquo.airstream.distinct.DistinctOps
+import com.raquo.airstream.distinct.DistinctOps.DistinctOp
 import com.raquo.airstream.map.MapOps
 import com.raquo.airstream.scan.ScanLeftSignalOps
 
@@ -32,6 +33,17 @@ with DebugSignalOps[StrictSignal, A] {
       parentDisplayName = displayName,
       displayNameSuffix = ".map*"
     )
+  }
+
+  /** See [[Signal.zoom]].
+    *
+    * Note: the value of the resulting StrictSignal is evaluated lazily - only on demand.
+    */
+  override def zoom[B](
+    in: A => B,
+    distinctOp: DistinctOp[B] = (_: DistinctOps.Ops[B]).distinct
+  ): StrictSignal[B] = {
+    map(in).distinctTry(distinctOp(new DistinctOps.Ops[B]))
   }
 
   /** If `recover` is defined and needs to be called, it can do the following:

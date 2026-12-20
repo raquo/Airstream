@@ -7,6 +7,7 @@ import com.raquo.airstream.custom.{CustomSignalSource, CustomSource}
 import com.raquo.airstream.custom.CustomSource._
 import com.raquo.airstream.debug.{Debugger, DebuggerSignal, DebugOps, DebugSignalOps}
 import com.raquo.airstream.distinct.{DistinctOps, DistinctSignal}
+import com.raquo.airstream.distinct.DistinctOps.DistinctOp
 import com.raquo.airstream.dynamicImport.{DynamicImportSignalObjectOps, DynamicImportSignalOps}
 import com.raquo.airstream.extensions._
 import com.raquo.airstream.map.{MapOps, MapSignal}
@@ -52,6 +53,24 @@ with DynamicImportSignalOps[A] // dynamicImport (Scala 3 only)
     */
   override def map[B](project: A => B): Signal[B] = {
     new MapSignal(parent = this, project, recover = None)
+  }
+
+  /** Zoom into a part of this signal's value: `map(in)` + `distinct`.
+    *
+    * Use this to express intent – e.g. `formSignal.zoom(_.name)` – when you
+    * want a signal that only emits when the zoomed-in value changes,
+    * similar to what `Var.zoom` does for Vars.
+    *
+    * @param distinctOp Distinct operator to apply after `map(in)`. `_.distinct` by default.
+    *                   Use `identity` to emit all values, e.g. if the zoomed-in value is mutable.
+    *                   Note: in Scala 2, when passing `distinctOp`, you need to specify the
+    *                   type param explicitly, e.g. `zoom[String](_.name, distinctOp = _.distinctByRef)`
+    */
+  def zoom[B](
+    in: A => B,
+    distinctOp: DistinctOp[B] = (_: DistinctOps.Ops[B]).distinct
+  ): Signal[B] = {
+    map(in).distinctTry(distinctOp(new DistinctOps.Ops[B]))
   }
 
   /** If `recover` is defined and needs to be called, it can do the following:
