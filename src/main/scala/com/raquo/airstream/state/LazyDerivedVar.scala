@@ -13,6 +13,10 @@ import scala.util.{Failure, Success, Try}
   * to create LazyDerivedVar, and you're allowed to update this Var
   * even if its signal has no subscribers.
   *
+  * @param makeSignal   varDisplayName => signal. Name the signal after `varDisplayName`
+  *                     (by-name, don't evaluate it eagerly), so that the signal's
+  *                     display name follows this var's display name, even if you
+  *                     call `setDisplayName` on this var later.
   * @param updateParent (currentParentValue, nextValue) => nextParentValue.
   *                     If `updateParent` returns None, parent will not be updated.
   *                     Use [[LazyDerivedVar.standardErrorsF]] wrapper if you want
@@ -20,10 +24,12 @@ import scala.util.{Failure, Success, Try}
   */
 class LazyDerivedVar[ParentV, ThisV](
   parent: Var[ParentV],
-  override val signal: StrictSignal[ThisV],
+  makeSignal: (=> String) => StrictSignal[ThisV],
   updateParent: (Try[ParentV], Try[ThisV]) => Option[Try[ParentV]],
   displayNameSuffix: String
 ) extends Var[ThisV] {
+
+  override val signal: StrictSignal[ThisV] = makeSignal(displayName)
 
   override private[state] def underlyingVar: SourceVar[?] = parent.underlyingVar
 

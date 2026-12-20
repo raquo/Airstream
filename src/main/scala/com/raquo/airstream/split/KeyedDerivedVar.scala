@@ -6,14 +6,14 @@ import scala.util.Try
 
 class KeyedDerivedVar[K, ParentV, ThisV](
   parent: Var[ParentV],
-  override val signal: StrictSignal[ThisV],
+  signal: StrictSignal[ThisV],
   override val key: K,
   updateParent: (Try[ParentV], Try[ThisV]) => Option[Try[ParentV]],
   displayNameSuffix: String
 )
 extends LazyDerivedVar[ParentV, ThisV](
   parent = parent,
-  signal = signal,
+  makeSignal = _ => signal, // The split signal is already named
   updateParent = updateParent,
   displayNameSuffix = displayNameSuffix
 )

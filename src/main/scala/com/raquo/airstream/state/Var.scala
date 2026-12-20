@@ -176,12 +176,14 @@ with Named {
     out: (A, B) => A,
     displayNameSuffix: String
   ): Var[B] = {
-    val zoomedSignal = LazyStrictSignal.mapSignal(
-      signal, in, displayName, displayNameSuffix = displayNameSuffix + ".signal"
-    )
     new LazyDerivedVar[A, B](
       parent = this,
-      signal = zoomedSignal,
+      makeSignal = varDisplayName => LazyStrictSignal.mapSignal(
+        parentSignal = signal,
+        project = in,
+        parentDisplayName = varDisplayName,
+        displayNameSuffix = ".signal"
+      ),
       updateParent = LazyDerivedVar.standardErrorsF { (currValue, nextZoomedValue) =>
         Some(out(currValue, nextZoomedValue))
       },
@@ -210,12 +212,14 @@ with Named {
     * the thrown error.
     */
   def bimap[B](getThis: A => B)(getParent: B => A): Var[B] = {
-    val zoomedSignal = LazyStrictSignal.mapSignal(
-      signal, getThis, displayName, displayNameSuffix = ".bimap.signal"
-    )
     new LazyDerivedVar[A, B](
       parent = this,
-      signal = zoomedSignal,
+      makeSignal = varDisplayName => LazyStrictSignal.mapSignal(
+        parentSignal = signal,
+        project = getThis,
+        parentDisplayName = varDisplayName,
+        displayNameSuffix = ".signal"
+      ),
       updateParent = (_, nextZoomedValueTry) => {
         Some(nextZoomedValueTry.map(getParent))
       },
@@ -235,16 +239,15 @@ with Named {
     isSame: (Try[A], Try[A]) => Boolean,
     displayNameSuffix: String
   ): Var[A] = {
-    val distinctSignal = LazyStrictSignal.distinctSignal(
-      parentSignal = signal,
-      isSame = isSame,
-      resetOnStop = false,
-      parentDisplayName = displayName,
-      displayNameSuffix = displayNameSuffix + ".signal"
-    )
     new LazyDerivedVar[A, A](
       parent = this,
-      signal = distinctSignal,
+      makeSignal = varDisplayName => LazyStrictSignal.distinctSignal(
+        parentSignal = signal,
+        isSame = isSame,
+        resetOnStop = false,
+        parentDisplayName = varDisplayName,
+        displayNameSuffix = ".signal"
+      ),
       updateParent = (currValue, nextValue) =>
         if (isSame(currValue, nextValue)) {
           None

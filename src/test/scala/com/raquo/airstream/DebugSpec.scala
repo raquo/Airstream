@@ -852,8 +852,7 @@ class DebugSpec extends UnitSpec with BeforeAndAfter {
     // --
 
     val _var = Var(1)
-    // #Note: zoomStrict adds a distinct layer on top of DerivedVar, so we test DerivedVar directly
-    //  - The distinct layer's signal name does not follow the zoomed var's display name yet.
+    // #Note: zoomStrict adds a distinct layer on top of DerivedVar, so we test DerivedVar directly too
     val _derived = new DerivedVar[Int, Int](_var, x => x, (acc, x) => x, owner, displayNameSuffix = ".zoomStrict")
     val _distinctDerived = _var.zoomStrict(x => x)((acc, x) => x)
     val _zoomed = _var.zoom(x => x)((acc, x) => x)
@@ -881,11 +880,31 @@ class DebugSpec extends UnitSpec with BeforeAndAfter {
     assertEquals(_derived.displayName, _var.displayName + ".zoomStrict")
     assertEquals(_derived.signal.displayName, _derived.displayName + ".signal")
 
+    // Derived var names and their signals' names follow parent var renames
+    assertEquals(_distinctDerived.displayName, "var.zoomStrict")
+    assert(_distinctDerived.signal.displayName.startsWith("var.zoomStrict.signal@"))
+    assertEquals(_zoomed.displayName, "var.zoom")
+    assert(_zoomed.signal.displayName.startsWith("var.zoom.signal@"))
+    assertEquals(_zoomedNoDistinct.displayName, "var.zoomNoDistinct")
+    assert(_zoomedNoDistinct.signal.displayName.startsWith("var.zoomNoDistinct.signal@"))
+    assert(_var.bimap(_ + 1)(_ - 1).signal.displayName.startsWith("var.bimap.signal@"))
+    assert(_zoomed.signal.map(_ + 1).displayName.startsWith("var.zoom.signal@"))
+
     // --
 
     _derived.setDisplayName("zoomed")
 
     assertEquals(_derived.displayName, "zoomed")
     assertEquals(_derived.signal.displayName, _derived.displayName + ".signal")
+
+    // Derived var signals' names follow the derived var's own display name
+    _distinctDerived.setDisplayName("zoomedStrict")
+    _zoomed.setDisplayName("zoomedLazy")
+    _zoomedNoDistinct.setDisplayName("zoomedNoDistinct")
+
+    assert(_distinctDerived.signal.displayName.startsWith("zoomedStrict.signal@"))
+    assert(_zoomed.signal.displayName.startsWith("zoomedLazy.signal@"))
+    assert(_zoomedNoDistinct.signal.displayName.startsWith("zoomedNoDistinct.signal@"))
+    assertEquals(_zoomed.zoom(x => x)((_, x) => x).displayName, "zoomedLazy.zoom")
   }
 }

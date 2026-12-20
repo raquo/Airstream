@@ -39,7 +39,7 @@ class OptionVar[A](
         val displayNameSuffix = s".splitOption(Some)"
         val childVar = new LazyDerivedVar[Option[A], A](
           parent = v,
-          signal = signal,
+          makeSignal = _ => signal, // The split signal is already named
           updateParent = LazyDerivedVar.standardErrorsF { (_, newInput) =>
             Some(Some(newInput))
           },

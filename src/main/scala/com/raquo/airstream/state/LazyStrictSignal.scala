@@ -81,7 +81,7 @@ object LazyStrictSignal {
     parentDisplayName: => String,
     displayNameSuffix: String,
   ): StrictSignal[O] = {
-    val _pdn = parentDisplayName
+    def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
     new LazyStrictSignal[I, O] {
@@ -114,7 +114,7 @@ object LazyStrictSignal {
     parentDisplayName: => String,
     displayNameSuffix: String,
   ): StrictSignal[O] = {
-    val _pdn = parentDisplayName
+    def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
     new MapSignal[I, O](parentSignal, projectValue, Some(recoverError))
       with LazyStrictSignal[I, O] {
@@ -134,7 +134,7 @@ object LazyStrictSignal {
     parentDisplayName: => String,
     displayNameSuffix: String,
   ): StrictSignal[A] = {
-    val _pdn = parentDisplayName
+    def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
     new DistinctSignal[A](parentSignal, isSame, resetOnStop)
@@ -156,7 +156,7 @@ object LazyStrictSignal {
     parentDisplayName: => String,
     displayNameSuffix: String,
   ): StrictSignal[B] = {
-    val _pdn = parentDisplayName
+    def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
     new ScanLeftSignal(
@@ -180,7 +180,7 @@ object LazyStrictSignal {
     parentDisplayName: => String,
     displayNameSuffix: String,
   ): StrictSignal[A] = {
-    val _pdn = parentDisplayName
+    def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
     new DebuggerSignal[A](parentSignal, debugger)
