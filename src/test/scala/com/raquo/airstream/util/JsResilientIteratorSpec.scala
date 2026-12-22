@@ -137,6 +137,71 @@ class JsResilientIteratorSpec extends UnitSpec {
     iter.toList shouldBe List(0, 1, 2, 3)
   }
 
+  // -- the first item removes itself, and then the callback mutates the list again --
+  //  The cursor is before the start of the list at that point, but the pass is still running.
+
+  it("remove - after the first item removes itself, removing another item keeps the bound correct") {
+    val iter = newIter(1, 2, 3)
+    val visited = mutable.Buffer[Int]()
+    var steps = 0
+    iter.forEachExisting { x =>
+      steps += 1
+      // Out of bounds reads yield `undefined`, which Scala.js would unbox to 0
+      assert(steps <= 2, s"visited too many items: ${visited.toList}, then ${x}")
+      visited.append(x)
+      if (x == 1) {
+        iter.remove(1) shouldBe true
+        iter.remove(2) shouldBe true
+      }
+    }
+    visited.toList shouldBe List(1, 3)
+    iter.toList shouldBe List(3)
+  }
+
+  it("prepend - after the first item removes itself, the prepended item is not visited") {
+    val iter = newIter(1, 2, 3)
+    val visited = mutable.Buffer[Int]()
+    iter.forEachExisting { x =>
+      visited.append(x)
+      if (x == 1) {
+        iter.remove(1) shouldBe true
+        iter.prepend(0)
+      }
+    }
+    visited.toList shouldBe List(1, 2, 3)
+    iter.toList shouldBe List(0, 2, 3)
+  }
+
+  it("forEachExistingAndAppended - after the first item removes itself, an appended item IS visited") {
+    val iter = newIter(1, 2)
+    val visited = mutable.Buffer[Int]()
+    iter.forEachExistingAndAppended { x =>
+      visited.append(x)
+      if (x == 1) {
+        iter.remove(1) shouldBe true
+        iter.append(3)
+      }
+    }
+    visited.toList shouldBe List(1, 2, 3)
+    iter.toList shouldBe List(2, 3)
+  }
+
+  it("guards still apply after the first item removes itself") {
+    val iter = newIter(1, 2)
+    val nestedPass = mutable.Buffer[Try[Unit]]()
+    val clear = mutable.Buffer[Try[Unit]]()
+    iter.forEachExisting { x =>
+      if (x == 1) {
+        iter.remove(1) shouldBe true
+        nestedPass.append(Try(iter.forEachExisting(_ => ())))
+        clear.append(Try(iter.clear()))
+      }
+    }
+    nestedPass.toList.map(_.isFailure) shouldBe List(true)
+    clear.toList.map(_.isFailure) shouldBe List(true)
+    iter.toList shouldBe List(2)
+  }
+
   // -- guards --
 
   it("forEachExisting is not re-entrant") {
