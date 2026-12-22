@@ -1879,4 +1879,197 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     node.assertEvents("unmount:first", "unmount:last")
     node.assertState(isMounted = false)
   }
+
+  // -- Owner changes made from inside this subscription's own activate() / deactivate() --
+  //  E.g. in Laminar, an element's mount / unmount hook moves or removes that same element.
+
+  /** Logs activations and deactivations, and runs `onActivate` / `onDeactivate` inside them,
+    * once each.
+    */
+  private class OneTimeSelfChangingSub(
+    var onActivate: TransferableSubscription => Unit = _ => (),
+    var onDeactivate: TransferableSubscription => Unit = _ => ()
+  ) {
+
+    var events: List[String] = Nil
+
+    val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => {
+        events = events :+ "activate"
+        val cb = onActivate
+        onActivate = _ => ()
+        cb(sub)
+      },
+      deactivate = () => {
+        events = events :+ "deactivate"
+        val cb = onDeactivate
+        onDeactivate = _ => ()
+        cb(sub)
+      }
+    )
+
+    def isActive: Boolean = sub.activationState == ActivationState.Active
+
+    def assertEvents(expected: String*): Unit = {
+      assert(events == expected.toList)
+      events = Nil
+    }
+  }
+
+  it("transfer to an active owner from inside activate(), while the old owner is activating, is live") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    owner2.activate()
+
+    val t = new OneTimeSelfChangingSub(onActivate = _.setOwner(owner2))
+    t.sub.setOwner(owner1) // inactive
+
+    withClue("transfer:") {
+      owner1.activate()
+      t.assertEvents("activate")
+      assert(t.isActive)
+      assert(owner1.numSubscriptions == 0)
+      assert(owner2.numSubscriptions == 1)
+    }
+
+    withClue("old owner has no effect:") {
+      owner1.deactivate()
+      t.assertEvents()
+      assert(t.isActive)
+    }
+
+    withClue("new owner is in charge:") {
+      owner2.deactivate()
+      t.assertEvents("deactivate")
+      assert(!t.isActive)
+    }
+  }
+
+  it("transfer to an active owner from inside activate(), while being added to an active owner, is live") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    owner1.activate()
+    owner2.activate()
+
+    val t = new OneTimeSelfChangingSub(onActivate = _.setOwner(owner2))
+
+    withClue("transfer:") {
+      t.sub.setOwner(owner1)
+      t.assertEvents("activate")
+      assert(t.isActive)
+      assert(owner1.numSubscriptions == 0)
+      assert(owner2.numSubscriptions == 1)
+    }
+
+    withClue("old owner has no effect:") {
+      owner1.deactivate()
+      t.assertEvents()
+      assert(t.isActive)
+    }
+
+    withClue("new owner is in charge:") {
+      owner2.deactivate()
+      t.assertEvents("deactivate")
+      assert(!t.isActive)
+    }
+  }
+
+  it("clearOwner from inside activate(), while the owner is activating, deactivates") {
+    val owner1 = makeDynamicOwner()
+
+    val t = new OneTimeSelfChangingSub(onActivate = _.clearOwner())
+    t.sub.setOwner(owner1) // inactive
+
+    owner1.activate()
+    t.assertEvents("activate", "deactivate")
+    assert(!t.isActive)
+    assert(!t.sub.hasOwner)
+    assert(owner1.numSubscriptions == 0)
+  }
+
+  it("clearOwner from inside activate(), while being added to an active owner, deactivates") {
+    val owner1 = makeDynamicOwner()
+    owner1.activate()
+
+    val t = new OneTimeSelfChangingSub(onActivate = _.clearOwner())
+
+    t.sub.setOwner(owner1)
+    t.assertEvents("activate", "deactivate")
+    assert(!t.isActive)
+    assert(!t.sub.hasOwner)
+    assert(owner1.numSubscriptions == 0)
+  }
+
+  it("clearOwner from inside deactivate(), while the owner is deactivating, does not fail") {
+    val owner1 = makeDynamicOwner()
+    owner1.activate()
+
+    val t = new OneTimeSelfChangingSub(onDeactivate = _.clearOwner())
+    t.sub.setOwner(owner1)
+    t.assertEvents("activate")
+
+    withClue("clear:") {
+      owner1.deactivate()
+      t.assertEvents("deactivate")
+      assert(!t.isActive)
+      assert(!t.sub.hasOwner)
+      assert(owner1.activationState == DynamicOwner.ActivationState.Inactive)
+      assert(owner1.numSubscriptions == 0)
+    }
+
+    withClue("still usable:") {
+      owner1.activate()
+      t.assertEvents()
+      t.sub.setOwner(owner1)
+      t.assertEvents("activate")
+    }
+  }
+
+  it("clearOwner from inside deactivate(), while its owner is being cleared, does not fail") {
+    val owner1 = makeDynamicOwner()
+    owner1.activate()
+
+    val t = new OneTimeSelfChangingSub(onDeactivate = _.clearOwner())
+    t.sub.setOwner(owner1)
+    t.assertEvents("activate")
+
+    withClue("clear:") {
+      t.sub.clearOwner()
+      t.assertEvents("deactivate")
+      assert(!t.isActive)
+      assert(!t.sub.hasOwner)
+      assert(owner1.numSubscriptions == 0)
+    }
+
+    withClue("still usable:") {
+      t.sub.setOwner(owner1)
+      t.assertEvents("activate")
+    }
+  }
+
+  it("clearOwner, then transfer to an active owner, from inside activate(), is live") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    owner1.activate()
+    owner2.activate()
+
+    val t = new OneTimeSelfChangingSub(onActivate = sub => {
+      sub.clearOwner()
+      sub.setOwner(owner2)
+    })
+
+    withClue("transfer:") {
+      t.sub.setOwner(owner1)
+      t.assertEvents("activate")
+      assert(t.isActive)
+      assert(owner1.numSubscriptions == 0)
+      assert(owner2.numSubscriptions == 1)
+    }
+
+    withClue("new owner is in charge:") {
+      owner2.deactivate()
+      t.assertEvents("deactivate")
+      assert(!t.isActive)
+    }
+  }
 }
