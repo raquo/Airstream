@@ -3,7 +3,7 @@ package com.raquo.airstream.misc
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{Observer, Signal, Transaction}
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{Effect, TestableOwner}
+import com.raquo.airstream.fixtures.{Effect, FailOnUnhandledErrors, TestableOwner}
 import com.raquo.airstream.ownership.{DynamicOwner, DynamicSubscription, ManualOwner, Subscription}
 import com.raquo.airstream.split.{DuplicateKeysConfig, varWithKey, withKey}
 import com.raquo.airstream.state.Var
@@ -15,7 +15,7 @@ import scala.collection.mutable
 // #Warning: this test is not in the `split` package to make sure that Scala 2.13 specific implicits
 //  in the split package will be resolved correctly even outside of that package.
 
-class SplitVarSpec extends UnitSpec with BeforeAndAfter {
+class SplitVarSpec extends UnitSpec with BeforeAndAfter with FailOnUnhandledErrors {
 
   case class Foo(id: String, version: Int)
 

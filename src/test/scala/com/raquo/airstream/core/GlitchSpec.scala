@@ -2,7 +2,7 @@ package com.raquo.airstream.core
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
+import com.raquo.airstream.fixtures.{Calculation, Effect, FailOnUnhandledErrors, TestableOwner}
 import com.raquo.airstream.ownership.{DynamicOwner, DynamicSubscription}
 import com.raquo.airstream.split.Splittable
 import com.raquo.airstream.state.Var
@@ -12,7 +12,7 @@ import scala.annotation.nowarn
 import scala.collection.mutable
 
 /** A collection of tests that ensure that there are no FRP glitches */
-class GlitchSpec extends UnitSpec {
+class GlitchSpec extends UnitSpec with FailOnUnhandledErrors {
 
   it("diamond case has no glitch (combineWith)") {
 

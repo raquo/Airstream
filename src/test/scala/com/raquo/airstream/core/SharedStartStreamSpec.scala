@@ -1,12 +1,12 @@
 package com.raquo.airstream.core
 
 import com.raquo.airstream.UnitSpec
-import com.raquo.airstream.fixtures.Effect
+import com.raquo.airstream.fixtures.{Effect, FailOnUnhandledErrors}
 import com.raquo.airstream.ownership.{DynamicOwner, DynamicSubscription, Subscription}
 
 import scala.collection.mutable
 
-class SharedStartStreamSpec extends UnitSpec {
+class SharedStartStreamSpec extends UnitSpec with FailOnUnhandledErrors {
 
   it("EventStream.fromValue() / CustomStreamSource") {
 

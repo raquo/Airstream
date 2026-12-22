@@ -31,16 +31,10 @@ extends Named {
       // this same owner, which would append it to `subscriptions` mid-iteratino.
       // We must kill that new appended subscription too, otherwise the following `clear()`
       // would silently drop it without running the sub's `cleanup()` function – a leak.
-      subscriptions.forEachExistingAndAppended { subscription =>
-        if (!subscription.isKilled) {
-          subscription.onKilledByOwner()
-        }
-      }
+      subscriptions.forEachExistingAndAppended(_.onKilledByOwner())
     } else {
       // Pre-V18 behaviour
-      subscriptions.forEachSnapshotLegacy { subscription =>
-        subscription.onKilledByOwner()
-      }
+      subscriptions.forEachSnapshotLegacy(_.onKilledByOwner())
     }
     subscriptions.clear()
   }
@@ -55,10 +49,13 @@ extends Named {
   protected def onOwned(@unused subscription: Subscription): Unit = ()
 
   private[ownership] def onKilledExternally(subscription: Subscription): Unit = {
-    val removed = subscriptions.remove(subscription)
-    if (!removed) {
-      throw new Exception("Can not remove Subscription from Owner: subscription not found.")
-    }
+    // It's ok if `subscription` isn't found in the list. It can't be a double kill,
+    // `Subscription.kill()` checks for that. Normally this means that its own `cleanup`
+    // has just killed this owner, removing all of its subscriptions.
+    // Note: With the legacy `V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145 = false`,
+    // `killSubscriptions` can also drop some subscriptions without killing them,
+    // so if they're killed later, we won't find them here.
+    subscriptions.remove(subscription)
   }
 
   private[ownership] def own(subscription: Subscription): Unit = {

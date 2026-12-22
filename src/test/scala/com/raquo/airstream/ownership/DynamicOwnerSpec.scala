@@ -1,6 +1,5 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.Observer
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.Effect
@@ -8,7 +7,7 @@ import com.raquo.airstream.state.Var
 
 import scala.collection.mutable
 
-class DynamicOwnerSpec extends UnitSpec {
+class DynamicOwnerSpec extends OwnershipSpec {
 
   private def makeDynamicOwner(
     effects: mutable.Buffer[Effect[String]],
@@ -491,7 +490,7 @@ class DynamicOwnerSpec extends UnitSpec {
   }
 
   it("first subscription kills itself and the next one while activating") {
-    val dynOwner = new DynamicOwner(() => fail("Attempted to use permakilled owner!"))
+    val dynOwner = makeDynamicOwner()
     var events: List[String] = Nil
 
     def makeSub(id: String, onActivate: () => Unit): DynamicSubscription = {
@@ -544,7 +543,7 @@ class DynamicOwnerSpec extends UnitSpec {
     val addVerb = if (prepend) "prepends" else "appends"
 
     it(s"subscription #${killerIx} kills all subscriptions up to and including itself while activating, then ${addVerb} another one") {
-      val dynOwner = new DynamicOwner(() => fail("Attempted to use permakilled owner!"))
+      val dynOwner = makeDynamicOwner()
       val subs = mutable.Map[String, DynamicSubscription]()
       var events: List[String] = Nil
 
@@ -599,6 +598,120 @@ class DynamicOwnerSpec extends UnitSpec {
       withClue("re-activate:") {
         dynOwner.activate()
         assert(events == finalOrder.map(id => s"activate:$id"))
+        assert(dynOwner.numSubscriptions == 3)
+      }
+    }
+  }
+
+  it("owner can not be deactivated while it's activating, even after the first subscription kills itself") {
+    // At that point, no activated subscriptions are left in the list, but the owner is
+    // still iterating over it.
+    val dynOwner = makeDynamicOwner()
+    var events: List[String] = Nil
+
+    def addSub(id: String)(onActivate: => Unit): DynamicSubscription = {
+      DynamicSubscription.unsafe(dynOwner, owner => {
+        events = events :+ s"activate:$id"
+        onActivate
+        new Subscription(owner, cleanup = () => events = events :+ s"deactivate:$id")
+      })
+    }
+
+    lazy val sub1: DynamicSubscription = addSub("1") {
+      sub1.kill()
+      val error = intercept[Exception](dynOwner.deactivate())
+      assert(error.getMessage.contains("already iterating"))
+      assert(dynOwner.isActive)
+    }
+    val _ = sub1
+    addSub("2")(())
+    addSub("3")(())
+
+    withClue("activate:") {
+      dynOwner.activate()
+      assert(events == List("activate:1", "deactivate:1", "activate:2", "activate:3"))
+      assert(dynOwner.isActive)
+      assert(dynOwner.numSubscriptions == 2)
+      events = Nil
+    }
+
+    withClue("deactivate:") {
+      dynOwner.deactivate()
+      assert(events == List("deactivate:2", "deactivate:3"))
+      assert(!dynOwner.isActive)
+      assert(dynOwner.numSubscriptions == 2)
+    }
+  }
+
+  // The mirror image of the above tests for activation
+  for {
+    killerIx <- List(1, 3)
+    prepend <- List(true, false)
+  } {
+    val addVerb = if (prepend) "prepends" else "appends"
+
+    it(s"subscription #${killerIx} kills all subscriptions up to and including itself while deactivating, then ${addVerb} another one") {
+      val dynOwner = makeDynamicOwner()
+      val subs = mutable.Map[String, DynamicSubscription]()
+      var events: List[String] = Nil
+
+      def addSub(id: String, prepend: Boolean = false)(onDeactivate: => Unit): Unit = {
+        subs(id) = DynamicSubscription.unsafe(
+          dynOwner,
+          activate = owner => {
+            events = events :+ s"activate:$id"
+            new Subscription(owner, cleanup = () => {
+              events = events :+ s"deactivate:$id"
+              onDeactivate
+            })
+          },
+          prepend = prepend
+        )
+      }
+
+      val lastIx = killerIx + 2
+
+      (1 to lastIx).foreach { ix =>
+        addSub(ix.toString) {
+          if (ix == killerIx) {
+            (1 to killerIx).foreach(i => subs(i.toString).kill())
+            addSub("new", prepend)(())
+          }
+        }
+      }
+
+      val survivors = List(killerIx + 1, lastIx).map(_.toString)
+      val finalOrder = if (prepend) "new" :: survivors else survivors :+ "new"
+
+      withClue("activate:") {
+        dynOwner.activate()
+        assert(events == (1 to lastIx).toList.map(i => s"activate:$i"))
+        events = Nil
+      }
+
+      withClue("deactivate:") {
+        dynOwner.deactivate()
+        assert(events == List.concat(
+          (1 to killerIx).map(i => s"deactivate:$i"), // each one only once
+          List("activate:new"), // the owner is still active at this point
+          survivors.map(id => s"deactivate:$id"),
+          List("deactivate:new") // together with the current owner
+        ))
+        assert(!dynOwner.isActive)
+        assert(dynOwner.numSubscriptions == 3)
+        events = Nil
+      }
+
+      withClue("re-activate:") {
+        dynOwner.activate()
+        assert(events == finalOrder.map(id => s"activate:$id"))
+        assert(dynOwner.numSubscriptions == 3)
+        events = Nil
+      }
+
+      withClue("deactivate again:") {
+        dynOwner.deactivate()
+        assert(events == finalOrder.map(id => s"deactivate:$id"))
         assert(dynOwner.numSubscriptions == 3)
       }
     }

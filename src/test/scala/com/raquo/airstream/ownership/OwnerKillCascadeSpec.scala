@@ -1,10 +1,9 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.fixtures.TestableOwner
 
 import scala.collection.mutable
-import scala.util.{Random, Try}
+import scala.util.Random
 
 /** Non-dynamic analogue of the DynamicOwner issue #145.
   *
@@ -16,10 +15,11 @@ import scala.util.{Random, Try}
   *  - Killing a still-LIVE sibling must work: every subscription is cleaned up
   *    exactly once, no exception, and the owner ends up empty.
   *  - Killing an ALREADY-DEAD subscription (one the owner already cleaned in this
-  *    same cascade, or the one currently being cleaned) is user error, and is
-  *    rejected by the "already killed" sanity check in Subscription.
+  *    same cascade, or the one currently being cleaned) is user error. It's
+  *    reported as unhandled by the "already killed" check in Subscription, and does
+  *    nothing else: both the offending `cleanup` and the cascade carry on.
   */
-class OwnerKillCascadeSpec extends UnitSpec {
+class OwnerKillCascadeSpec extends OwnershipSpec {
 
   private def makeSub(
     label: String,
@@ -106,7 +106,7 @@ class OwnerKillCascadeSpec extends UnitSpec {
     owner._testSubscriptions shouldBe Nil
   }
 
-  it("cleanup that kills an EARLIER, already-cleaned subscription is rejected as a double-kill") {
+  it("cleanup that kills an EARLIER, already-cleaned subscription is reported as a double-kill") {
 
     // sub3's cleanup kills sub1, which the owner already cleaned earlier in this
     // same cascade. Killing an already-dead subscription is user error.
@@ -116,20 +116,17 @@ class OwnerKillCascadeSpec extends UnitSpec {
 
     lazy val sub1: Subscription = makeSub("sub1", owner, effects)
     lazy val sub2: Subscription = makeSub("sub2", owner, effects)
-    lazy val sub3: Subscription = makeSub("sub3", owner, effects, onCleanup = () => sub1.kill())
+    lazy val sub3: Subscription = makeSub("sub3", owner, effects, onCleanup = () => {
+      sub1.kill()
+      effects.append("sub3-end") // i.e. kill() did not throw
+    })
     val _ = (sub1, sub2, sub3)
 
-    val result = Try(owner.killSubscriptions())
+    owner.killSubscriptions()
+    assertUnhandledErrors(alreadyKilledMessage)
 
-    result.isFailure shouldBe true
-    result.failed.get.getMessage.contains("already killed") shouldBe true
-
-    // All three had their cleanup run (sub3's threw only after appending).
-    effects.toList shouldBe List("sub1", "sub2", "sub3")
-    // The cleanup threw, so the loop aborted before the wholesale list-clear;
-    // the subscriptions remain in the (now dead) owner. This is the documented
-    // consequence of a cleanup that throws, not a supported outcome.
-    owner._testSubscriptions shouldBe List(sub1, sub2, sub3)
+    effects.toList shouldBe List("sub1", "sub2", "sub3", "sub3-end")
+    owner._testSubscriptions shouldBe Nil
   }
 
   it("cleanup that adds a NEW subscription to the same (dying) owner still kills it") {
@@ -159,7 +156,7 @@ class OwnerKillCascadeSpec extends UnitSpec {
     owner._testSubscriptions shouldBe Nil
   }
 
-  it("cleanup that kills ITSELF is rejected as a double-kill") {
+  it("cleanup that kills ITSELF is reported as a double-kill") {
 
     // sub2's cleanup kills sub2, which is mid-cleanup (already marked killed).
 
@@ -167,24 +164,19 @@ class OwnerKillCascadeSpec extends UnitSpec {
     val owner = new TestableOwner
 
     lazy val sub1: Subscription = makeSub("sub1", owner, effects)
-    lazy val sub2: Subscription = makeSub("sub2", owner, effects, onCleanup = () => sub2.kill())
+    lazy val sub2: Subscription = makeSub("sub2", owner, effects, onCleanup = () => {
+      sub2.kill()
+      effects.append("sub2-end") // i.e. kill() did not throw
+    })
     lazy val sub3: Subscription = makeSub("sub3", owner, effects)
     val _ = (sub1, sub2, sub3)
 
-    val result = Try(owner.killSubscriptions())
+    owner.killSubscriptions()
+    assertUnhandledErrors(alreadyKilledMessage)
 
-    result.isFailure shouldBe true
-    result.failed.get.getMessage.contains("already killed") shouldBe true
-
-    // sub2 was cleaned exactly once (no infinite re-entry) before it threw.
-    effects.count(_ == "sub2") shouldBe 1
-
-    // Note: Because the cleanup threw, it aborted the kill-loop, so sub3 was
-    // never reached and the wholesale list-clear never ran. This is the
-    // documented consequence of a cleanup that throws ("cleanup Must not
-    // throw!"), not a supported outcome.
-    effects.toList shouldBe List("sub1", "sub2")
-    owner._testSubscriptions shouldBe List(sub1, sub2, sub3)
+    // sub2 was cleaned exactly once (no infinite re-entry), and sub3 was not affected.
+    effects.toList shouldBe List("sub1", "sub2", "sub2-end", "sub3")
+    owner._testSubscriptions shouldBe Nil
   }
 
   // -- Randomized cascade stress test --------------------------------------

@@ -1,6 +1,6 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.core.{Named, Transaction}
+import com.raquo.airstream.core.{AirstreamError, Named, Transaction}
 import com.raquo.airstream.util.{FeatureFlags, JsResilientIterator}
 import com.raquo.ew.JsArray
 
@@ -10,6 +10,9 @@ import scala.annotation.nowarn
 
 /** DynamicOwner manages [[DynamicSubscription]]-s similarly to how Owner manages `Subscription`s,
   * except `DynamicSubscription` can be activated and deactivated repeatedly.
+  *
+  * If activating or deactivating a subscription throws an error, that error is sent to
+  * [[AirstreamError.sendUnhandledError]], and does not affect the other subscriptions.
   *
   * @param onAccessAfterKilled
   *          Called if you attempt to use any Owner created by this DynamicOwner
@@ -143,6 +146,7 @@ extends Named {
     }
   }
 
+  /** If the subscription was already removed, it's reported via [[AirstreamError.sendUnhandledError]]. */
   private def removeSubscriptionNow(subscription: DynamicSubscription): Unit = {
     // Note: If we're mid-activation, `JsResilientIterator.remove` adjusts its cursor so that removing
     // this sub neither skips a not-yet-activated sub, nor re-visits a shifted one.
@@ -152,7 +156,9 @@ extends Named {
         subscription.onDeactivate()
       }
     } else {
-      throw new Exception("Can not remove DynamicSubscription from DynamicOwner: subscription not found. Did you already kill it?")
+      AirstreamError.sendUnhandledError(
+        new Exception("Can not remove DynamicSubscription from DynamicOwner: subscription not found. Did you already kill it?")
+      )
     }
   }
 
