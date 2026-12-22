@@ -489,4 +489,41 @@ class DynamicOwnerSpec extends UnitSpec {
       effects.clear()
     }
   }
+
+  it("first subscription kills itself and the next one while activating") {
+    val dynOwner = new DynamicOwner(() => fail("Attempted to use permakilled owner!"))
+    var events: List[String] = Nil
+
+    def makeSub(id: String, onActivate: () => Unit): DynamicSubscription = {
+      DynamicSubscription.unsafe(dynOwner, owner => {
+        events = events :+ s"activate:$id"
+        onActivate()
+        new Subscription(owner, cleanup = () => events = events :+ s"deactivate:$id")
+      })
+    }
+
+    lazy val sub1: DynamicSubscription = makeSub("1", () => {
+      sub1.kill()
+      sub2.kill()
+    })
+    lazy val sub2: DynamicSubscription = makeSub("2", () => ())
+    lazy val sub3: DynamicSubscription = makeSub("3", () => ())
+    val _ = List(sub1, sub2, sub3) // create in this order
+
+    withClue("activate:") {
+      dynOwner.activate()
+      assert(events == List(
+        "activate:1",
+        "deactivate:1",
+        "activate:3"
+      ))
+      assert(dynOwner.numSubscriptions == 1)
+      events = Nil
+    }
+
+    withClue("deactivate:") {
+      dynOwner.deactivate()
+      assert(events == List("deactivate:3"))
+    }
+  }
 }
