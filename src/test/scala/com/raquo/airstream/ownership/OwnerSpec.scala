@@ -1,11 +1,10 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.fixtures.{TestableOneTimeOwner, TestableOwner, TestableSubscription}
 
 import scala.util.Try
 
-class OwnerSpec extends UnitSpec {
+class OwnerSpec extends OwnershipSpec {
 
   it("Owner kills all possessions when discarded and continues to function") {
 
@@ -88,7 +87,10 @@ class OwnerSpec extends UnitSpec {
     errorCallbackCounter = 0
     cleanedCounter = 0
 
-    Try(sub3.kill()).isFailure shouldBe true // Can not kill already killed subscription
+    sub3.kill() // Can not kill already killed subscription
+    assertUnhandledErrors(alreadyKilledMessage)
+    errorCallbackCounter shouldBe 0
+    cleanedCounter shouldBe 0
   }
 
   it("OneTimeOwner handles callbacks that throw") {
@@ -169,12 +171,11 @@ class OwnerSpec extends UnitSpec {
   //   maybeStraggler.get.isKilled shouldBe true
   // }
   //
-  // it("OneTimeOwner - a straggler created during teardown with a throwing hook aborts the rest of the teardown") {
+  // it("OneTimeOwner - a straggler created during teardown with a throwing hook does not affect the rest of the teardown") {
   //
-  //   // Same as above, but the hook throws (as it does in Laminar). The throw propagates
-  //   // out of the teardown pass, so the remaining sibling is not reached and the list is
-  //   // not cleared. This pins that consequence: it's the intended loud signal, same
-  //   // category as a `cleanup` that throws.
+  //   // Same as above, but the hook throws (as it does in Laminar). It throws inside of
+  //   // sub1's cleanup, so the error is reported as unhandled, like any other error
+  //   // in `cleanup`.
   //
   //   var cleanedCounter = 0
   //
@@ -190,14 +191,11 @@ class OwnerSpec extends UnitSpec {
   //
   //   // --
   //
-  //   val result = Try(owner.killSubscriptions())
+  //   owner.killSubscriptions()
+  //   assertUnhandledErrors("OneTimeOwner misused!")
   //
-  //   result.isFailure shouldBe true
-  //   result.failed.get.getMessage.contains("misused") shouldBe true
-  //
-  //   // sub1 and the straggler were cleaned (the straggler's cleanup runs before the hook
-  //   // throws), but the throw aborted the pass before sub2, and before clear().
-  //   cleanedCounter shouldBe 2
-  //   owner._testSubscriptions shouldBe List(sub1, sub2)
+  //   // sub1, straggler, and sub2 (the straggler's cleanup runs before the hook throws)
+  //   cleanedCounter shouldBe 3
+  //   owner._testSubscriptions shouldBe Nil
   // }
 }

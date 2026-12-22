@@ -1,6 +1,6 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.core.{EventStream, Named, Observable, Observer, Sink, Transaction}
+import com.raquo.airstream.core.{AirstreamError, EventStream, Named, Observable, Observer, Sink, Transaction}
 import com.raquo.airstream.eventbus.WriteBus
 
 // @TODO[API] I could make the constructor public but it's less confusing if you use the companion object methods
@@ -16,10 +16,18 @@ import com.raquo.airstream.eventbus.WriteBus
   * Note that the dynamic subscription is NOT activated automatically upon creation.
   *
   * The subscription created by `activate` must not be killed externally,
-  * otherwise DynamicSubscription will throw when it tries to kill it and
-  * it's already killed.
+  * otherwise an error will be reported to [[AirstreamError.sendUnhandledError]]
+  * when we try to kill it, because it's already killed.
   *
-  * @param activate - Note: Must not throw!
+  * @param activate - Note: Must not throw. If it does, the error is reported to
+  *                   [[AirstreamError.sendUnhandledError]]. We don't get a Subscription
+  *                   from `activate` then, so we can't clean up anything that it did
+  *                   before throwing. (Any subscriptions that it managed to create using
+  *                   the provided owner will be killed when `dynamicOwner` is deactivated,
+  *                   but not when this DynamicSubscription is killed.)
+  *                   This DynamicSubscription remains registered with `dynamicOwner`,
+  *                   so `activate` will be called again the next time that the owner is
+  *                   activated.
   * @param prepend  - If true, dynamic owner will prepend subscription to the list instead of appending.
   *                   This affects activation and deactivation order of subscriptions.
   */
@@ -41,22 +49,43 @@ class DynamicSubscription private (
 
   @inline def isOwnedBy(owner: DynamicOwner): Boolean = owner == dynamicOwner
 
-  /** Permanently kill this subscription, deactivating if it's currently active, and removing it from the dynamic owner */
+  /** Permanently kill this subscription, deactivating if it's currently active, and
+    * removing it from the dynamic owner.
+    *
+    * If this subscription was already killed, reports error to [[AirstreamError.sendUnhandledError]].
+    */
   def kill(): Unit = dynamicOwner.removeSubscription(this)
 
+  /** Does not throw: reports any errors to [[AirstreamError.sendUnhandledError]]
+    * so that `owner` can go on to activate its other subscriptions.
+    */
   private[ownership] def onActivate(owner: Owner): Unit = {
     // println(s"      - activating $this")
     Transaction.onStart.shared {
       isPendingDeactivation = false // ensure this, in case we've called `onDeactivate` while sub was deactivated.
-      maybeCurrentSubscription = activate(owner)
-      if (isPendingDeactivation) {
-        // println("      -> killing self after pending")
-        onDeactivate()
-        isPendingDeactivation = false
+      // #TODO[Bug] Temporary workaround. If this was added while the owner was already
+      //  deactivating, this still contains a dead subscription, and then `kill()`-ing this
+      //  inside `activate` would leave the new inner subscription running.
+      //  - Proper fix: don't activate subscriptions added to a deactivating owner.
+      //  - See #7 in BUGS.md, and "subscription added while the owner is deactivating"
+      //    tests in DynamicSubscriptionSpec.
+      maybeCurrentSubscription = None
+      try {
+        maybeCurrentSubscription = activate(owner)
+        if (isPendingDeactivation) {
+          // println("      -> killing self after pending")
+          onDeactivate()
+          isPendingDeactivation = false
+        }
+      } catch {
+        case err: Throwable => AirstreamError.sendUnhandledError(err)
       }
     }
   }
 
+  /** Does not throw: reports any errors to [[AirstreamError.sendUnhandledError]]
+    * so that `owner` can go on to deactivate its other subscriptions.
+    */
   private[ownership] def onDeactivate(): Unit = {
     // println(s"      - deactivating $this")
     Transaction.onStart.shared {
@@ -66,13 +95,11 @@ class DynamicSubscription private (
         isPendingDeactivation = true
       } { currentSubscription =>
         // println("      -> kill current sub")
-        // #TODO[Integrity] This can throw
-        //  - it runs user code, and also checks isActive
-        //  - we call .deactivate in a loop when iterating over subs – throwing would break it.
-        //  - we have the same issue with other user-provided code e.g. in observers
-        //  - Those user callbacks are marked with "must not throw", but perhaps we should be more resilient.
-        currentSubscription.kill()
+        // Must clear this before running user code (`cleanup`), because that code might
+        // `kill()` this same DynamicSubscription. That's legitimate, e.g. for one-time
+        // subscriptions, so we shouldn't try to kill `currentSubscription` again then.
         maybeCurrentSubscription = None
+        currentSubscription.kill()
       }
     }
   }
@@ -87,7 +114,8 @@ object DynamicSubscription {
     * created by `activate`, it must be managed by this DynamicSubscription
     * only.
     *
-    * @param activate Note: Must not throw! Must not kill resulting subscription!
+    * @param activate Note: Must not kill resulting subscription! Must not throw either
+    *                 – see [[DynamicSubscription]] for what happens if it does.
     */
   def unsafe(
     dynamicOwner: DynamicOwner,
@@ -99,7 +127,8 @@ object DynamicSubscription {
 
   /** Use this when your activate() code does not require a cleanup on deactivation.
     *
-    * @param activate Note: Must not throw!
+    * @param activate Note: Must not throw – see [[DynamicSubscription]] for what
+    *                 happens if it does.
     */
   def subscribeCallback(
     dynamicOwner: DynamicOwner,

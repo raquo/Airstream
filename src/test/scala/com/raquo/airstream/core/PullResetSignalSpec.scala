@@ -2,13 +2,13 @@ package com.raquo.airstream.core
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
+import com.raquo.airstream.fixtures.{Calculation, Effect, FailOnUnhandledErrors, TestableOwner}
 import com.raquo.airstream.ownership.{DynamicOwner, DynamicSubscription, Owner, Subscription}
 import com.raquo.airstream.state.Var
 
 import scala.collection.mutable
 
-class PullResetSignalSpec extends UnitSpec {
+class PullResetSignalSpec extends UnitSpec with FailOnUnhandledErrors {
 
   it("signal.changes & startWith") {
 
@@ -551,17 +551,15 @@ class PullResetSignalSpec extends UnitSpec {
       }
     )
 
-    val caught2 = intercept[Exception] {
-      dynOwner.activate()
-    }
+    // Errors in `activate` are reported as unhandled, they are not thrown.
+    dynOwner.activate()
+    assertUnhandledErrors(sharedBlockErrorMsg)
 
     log.toList shouldBe List(
       "-8 isPositive = false",
       "-8 isEven = true"
     )
     log.clear()
-
-    assert(caught2.getMessage == sharedBlockErrorMsg)
 
     // --
 
@@ -589,11 +587,8 @@ class PullResetSignalSpec extends UnitSpec {
 
     // -- make sure stuff still works
 
-    val caught4 = intercept[Exception] {
-      dynOwner.activate()
-    }
-
-    assert(caught4.getMessage == sharedBlockErrorMsg)
+    dynOwner.activate()
+    assertUnhandledErrors(sharedBlockErrorMsg)
 
     // this is added too late, so it does not get the -10 event yet
     combined.addObserver(Observer.empty)(tempOwner)
@@ -621,86 +616,64 @@ class PullResetSignalSpec extends UnitSpec {
 
     v.set(11)
 
-    val unhandledErrors = mutable.Buffer[String]()
-
-    val errorCallback = (err: Throwable) => {
-      unhandledErrors.append(err.getMessage)
-      ()
+    Transaction { _ =>
+      isPositive.addObserver(Observer.empty)(owner)
+      isEven.addObserver(Observer.empty)(owner)
+      throw new Exception(sharedBlockErrorMsg)
+      // combined.addObserver(Observer.empty)(owner)
     }
 
-    AirstreamError.registerUnhandledErrorCallback(errorCallback)
-    AirstreamError.unregisterUnhandledErrorCallback(AirstreamError.consoleErrorCallback)
+    log.toList shouldBe List(
+      "11 isPositive = true",
+      "11 isEven = false"
+    )
+    log.clear()
 
-    try {
-      Transaction { _ =>
-        isPositive.addObserver(Observer.empty)(owner)
-        isEven.addObserver(Observer.empty)(owner)
-        throw new Exception(sharedBlockErrorMsg)
-        // combined.addObserver(Observer.empty)(owner)
-      }
+    assertUnhandledErrors(sharedBlockErrorMsg)
 
-      log.toList shouldBe List(
-        "11 isPositive = true",
-        "11 isEven = false"
-      )
-      log.clear()
+    // --
 
-      unhandledErrors.toList shouldBe List(
-        sharedBlockErrorMsg
-      )
-      unhandledErrors.clear()
-
-      // --
-
-      Transaction { _ =>
-        combined.addObserver(Observer.empty)(owner)
-      }
-
-      v.set(-12)
-
-      log.toList shouldBe List(
-        "-12 isPositive = false",
-        "-12 isEven = true",
-        "-12 isPositive = false, isEven = true"
-      )
-      log.clear()
-
-      unhandledErrors.toList shouldBe Nil
-
-      // --
-
-      v.set(errorNumber)
-
-      log.toList shouldBe List(
-        "42 isPositive = true"
-      )
-      log.clear()
-
-      unhandledErrors.toList shouldBe List(
-        errorNumberMsg,
-        s"CombinedError: Exception: $errorNumberMsg"
-      )
-      unhandledErrors.clear()
-
-      // --
-
-      v.set(13)
-
-      log.toList shouldBe List(
-        "13 isPositive = true",
-        "13 isEven = false",
-        "13 isPositive = true, isEven = false"
-      )
-      log.clear()
-
-      unhandledErrors.toList shouldBe Nil
-
-    } catch {
-      case err: Throwable => throw err
-    } finally {
-      AirstreamError.registerUnhandledErrorCallback(AirstreamError.consoleErrorCallback)
-      AirstreamError.unregisterUnhandledErrorCallback(errorCallback)
+    Transaction { _ =>
+      combined.addObserver(Observer.empty)(owner)
     }
+
+    v.set(-12)
+
+    log.toList shouldBe List(
+      "-12 isPositive = false",
+      "-12 isEven = true",
+      "-12 isPositive = false, isEven = true"
+    )
+    log.clear()
+
+    assertUnhandledErrors()
+
+    // --
+
+    v.set(errorNumber)
+
+    log.toList shouldBe List(
+      "42 isPositive = true"
+    )
+    log.clear()
+
+    assertUnhandledErrors(
+      errorNumberMsg,
+      s"CombinedError: Exception: $errorNumberMsg"
+    )
+
+    // --
+
+    v.set(13)
+
+    log.toList shouldBe List(
+      "13 isPositive = true",
+      "13 isEven = false",
+      "13 isPositive = true, isEven = false"
+    )
+    log.clear()
+
+    assertUnhandledErrors()
 
   }
 
