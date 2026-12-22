@@ -30,8 +30,13 @@ class JsResilientIterator[A](
 
   private val items: JsArray[A] = JsArray()
 
-  /** If we're currently iterating in [[forEachExisting]], this is the current item index. */
-  private var iterIx = -1
+  /** If we're currently iterating, this is the index of the next item to visit. Otherwise, -1.
+    *
+    * We track the next item rather than the current one, because the callback can remove the
+    * current item. This way, `0 <= nextIx <= iterLength <= items.length` is always true during
+    * iteration, no matter what the callback adds or removes, so -1 only ever means "not iterating".
+    */
+  private var nextIx = -1
 
   /** If we're currently iterating, this is the exclusive upper bound we'll iterate to.
     * Initially it matches items.length, and is adjusted for removing or prepending items during
@@ -48,7 +53,7 @@ class JsResilientIterator[A](
 
   /** Whether we're currently iterating (in [[forEachExisting]] or [[forEachExistingAndAppended]]) */
   private def isIterating: Boolean =
-    iterIx != -1
+    nextIx != -1
 
   @inline def length: Int = items.length
 
@@ -79,7 +84,7 @@ class JsResilientIterator[A](
     */
   def prepend(item: A): Unit = {
     if (isIterating) {
-      iterIx += 1
+      nextIx += 1
       iterLength += 1
     }
     val _ = items.unshift(item)
@@ -99,10 +104,10 @@ class JsResilientIterator[A](
         if (index < iterLength) {
           iterLength -= 1
         }
-        // Removing an item at or before the cursor shifts the cursor left, so we
-        // don't skip the item that takes the removed one's place.
-        if (index <= iterIx) {
-          iterIx -= 1
+        // Removing the current item, or any item before it, shifts the cursor left,
+        // so we don't skip the item that takes the removed one's place.
+        if (index < nextIx) {
+          nextIx -= 1
         }
       }
       removeAt(items, index)
@@ -148,15 +153,16 @@ class JsResilientIterator[A](
       throw new Exception(s"Can not start iterating on $this: already iterating (this class is not re-entrant).")
     }
     iterVisitsAppended = visitAppended
-    iterIx = 0
+    nextIx = 0
     iterLength = items.length
     try {
-      while (iterIx < iterLength) {
-        cb(items(iterIx))
-        iterIx += 1
+      while (nextIx < iterLength) {
+        val item = items(nextIx)
+        nextIx += 1 // Must do this before invoking `cb` – see `nextIx` comment
+        cb(item)
       }
     } finally {
-      iterIx = -1
+      nextIx = -1
       iterLength = -1
       iterVisitsAppended = false
     }

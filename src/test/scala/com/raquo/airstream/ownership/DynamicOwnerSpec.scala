@@ -524,6 +524,83 @@ class DynamicOwnerSpec extends UnitSpec {
     withClue("deactivate:") {
       dynOwner.deactivate()
       assert(events == List("deactivate:3"))
+      assert(dynOwner.numSubscriptions == 1)
+      events = Nil
+    }
+
+    withClue("re-activate:") {
+      dynOwner.activate()
+      assert(events == List("activate:3"))
+      assert(dynOwner.numSubscriptions == 1)
+    }
+  }
+
+  // Similar to the test above, but the subscription that's being activated kills itself
+  // (and all subscriptions before it), and then adds another subscription.
+  for {
+    killerIx <- List(1, 3)
+    prepend <- List(true, false)
+  } {
+    val addVerb = if (prepend) "prepends" else "appends"
+
+    it(s"subscription #${killerIx} kills all subscriptions up to and including itself while activating, then ${addVerb} another one") {
+      val dynOwner = new DynamicOwner(() => fail("Attempted to use permakilled owner!"))
+      val subs = mutable.Map[String, DynamicSubscription]()
+      var events: List[String] = Nil
+
+      def addSub(id: String, prepend: Boolean = false)(onActivate: => Unit): Unit = {
+        subs(id) = DynamicSubscription.unsafe(
+          dynOwner,
+          activate = owner => {
+            events = events :+ s"activate:$id"
+            onActivate
+            new Subscription(owner, cleanup = () => events = events :+ s"deactivate:$id")
+          },
+          prepend = prepend
+        )
+      }
+
+      val lastIx = killerIx + 2
+
+      (1 to lastIx).foreach { ix =>
+        addSub(ix.toString) {
+          if (ix == killerIx) {
+            (1 to killerIx).foreach(i => subs(i.toString).kill())
+            addSub("new", prepend)(())
+          }
+        }
+      }
+
+      val survivors = List(killerIx + 1, lastIx).map(_.toString)
+      val finalOrder = if (prepend) "new" :: survivors else survivors :+ "new"
+
+      withClue("activate:") {
+        dynOwner.activate()
+        assert(events == List.concat(
+          (1 to killerIx).map(i => s"activate:$i"),
+          (1 until killerIx).map(i => s"deactivate:$i"), // these were already active, so they're deactivated immediately
+          List(
+            "activate:new", // activated only once, immediately when added
+            s"deactivate:$killerIx" // deactivated as soon as it's done activating
+          ),
+          survivors.map(id => s"activate:$id")
+        ))
+        assert(dynOwner.numSubscriptions == 3)
+        events = Nil
+      }
+
+      withClue("deactivate:") {
+        dynOwner.deactivate()
+        assert(events == finalOrder.map(id => s"deactivate:$id"))
+        assert(dynOwner.numSubscriptions == 3)
+        events = Nil
+      }
+
+      withClue("re-activate:") {
+        dynOwner.activate()
+        assert(events == finalOrder.map(id => s"activate:$id"))
+        assert(dynOwner.numSubscriptions == 3)
+      }
     }
   }
 }
