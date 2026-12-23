@@ -693,9 +693,8 @@ class DynamicOwnerSpec extends OwnershipSpec {
         dynOwner.deactivate()
         assert(events == List.concat(
           (1 to killerIx).map(i => s"deactivate:$i"), // each one only once
-          List("activate:new"), // the owner is still active at this point
-          survivors.map(id => s"deactivate:$id"),
-          List("deactivate:new") // together with the current owner
+          // "new" is not activated until next time
+          survivors.map(id => s"deactivate:$id")
         ))
         assertInactive(dynOwner)
         assert(dynOwner.numSubscriptions == 3)
@@ -727,6 +726,11 @@ class DynamicOwnerSpec extends OwnershipSpec {
     def assertState(state: ActivationState): Unit = {
       assert(dynOwner.activationState == state)
       assert(dynOwner.maybeCurrentOwner == state.maybeOwner)
+      val isActiveOrActivating = state match {
+        case ActivationState.Activating(_) | ActivationState.Active(_) => true
+        case ActivationState.Inactive | ActivationState.Deactivating(_) => false
+      }
+      assert(state.isActiveOrActivating == isActiveOrActivating)
       assert(dynSub.ownerActivationState == state)
       assert(transferableSub.currentOwnerActivationState.contains(state))
     }

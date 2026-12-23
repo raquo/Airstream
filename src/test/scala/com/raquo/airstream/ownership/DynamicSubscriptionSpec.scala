@@ -182,15 +182,14 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
   // -- Adding a subscription while the owner is deactivating --
 
   for (isKilledOnActivate <- List(true, false)) {
-    itInBothRemovalModes(s"subscription added while the owner is deactivating is activated normally next time [then kills itself = $isKilledOnActivate]") {
+    itInBothRemovalModes(s"subscription added while the owner is deactivating is not activated until next time [then kills itself = $isKilledOnActivate]") {
       val f = new Fixture
       var isAdded = false
       f.addSub("1") {
         if (!isAdded) {
           isAdded = true
           f.addSub("2", onActivate = {
-            // Not in the first activation, which happens immediately when adding this
-            if (isKilledOnActivate && f.innerSubs.contains("2")) {
+            if (isKilledOnActivate) {
               f.kill("2")
             }
           })(())
@@ -199,10 +198,9 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
       f.dynOwner.activate()
       f.assertEvents("activate:1")
 
-      // The owner is still active when "2" is added, so it's activated, and then
-      // killed by its owner.
+      // "2" is only added, not activated
       f.dynOwner.deactivate()
-      f.assertEvents("cleanup:1", "activate:2", "cleanup:2")
+      f.assertEvents("cleanup:1")
       f.assertOwner(isActive = false, numSubscriptions = 2)
 
       f.dynOwner.activate()
@@ -220,6 +218,67 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
         f.assertEvents("cleanup:1", "cleanup:2")
       }
     }
+  }
+
+  itInBothRemovalModes("subscription added while the owner is deactivating can kill itself in its own cleanup") {
+    val f = new Fixture
+    var isAdded = false
+    f.addSub("1") {
+      if (!isAdded) {
+        isAdded = true
+        f.addSub("2")(f.kill("2"))
+      }
+    }
+    f.dynOwner.activate()
+    f.assertEvents("activate:1")
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1")
+    f.assertOwner(isActive = false, numSubscriptions = 2)
+
+    f.dynOwner.activate()
+    f.assertEvents("activate:1", "activate:2")
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1", "cleanup:2")
+    f.assertOwner(isActive = false, numSubscriptions = 1)
+    assertUnhandledErrors()
+  }
+
+  itInBothRemovalModes("subscription added while the owner is deactivating can be killed right away") {
+    val f = new Fixture
+    f.addSub("1") {
+      f.addSub("2")(())
+      f.kill("2")
+    }
+    f.dynOwner.activate()
+    f.assertEvents("activate:1")
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1")
+    f.assertOwner(isActive = false, numSubscriptions = 1)
+    assertUnhandledErrors()
+  }
+
+  itInBothRemovalModes("subscription added while the owner is killing plain subscriptions is not activated until next time") {
+    // These are killed after all the dynamic subscriptions are deactivated, but the
+    // owner is still deactivating then.
+    val f = new Fixture
+    f.dynOwner.activate()
+    new Subscription(f.dynOwner.maybeCurrentOwner.get, cleanup = () => {
+      f.log("cleanup:plain")
+      f.addSub("1")(())
+    })
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:plain")
+    f.assertOwner(isActive = false, numSubscriptions = 1)
+
+    f.dynOwner.activate()
+    f.assertEvents("activate:1")
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1")
+    assertUnhandledErrors()
   }
 
   // -- Deactivating the owner from a subscription's cleanup --
