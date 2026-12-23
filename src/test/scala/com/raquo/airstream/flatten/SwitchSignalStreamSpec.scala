@@ -9,6 +9,9 @@ import com.raquo.airstream.state.Var
 import scala.collection.mutable
 import scala.util.{Success, Try}
 
+/** For the order of events that are emitted on start, see
+  * https://github.com/raquo/Airstream/blob/master/notes/onStart-batching-vs-ordering.md
+  */
 class SwitchSignalStreamSpec extends UnitSpec {
 
   it("mirrors last emitted signal, but only if subscribed") {
@@ -600,6 +603,45 @@ class SwitchSignalStreamSpec extends UnitSpec {
     effects.clear()
 
     sub3.kill()
+  }
+
+  it("restart emits the missed value before the inner stream's single start event") {
+
+    // Same as the last part of "start & restart event order", but with only one event
+    // emitted on start.
+    // #Batching: 11, 11 on restart. 11 was sent first, so when it was time to catch up
+    // with the signal's current value, that was 11 already. See StartEventOrderSpec.
+
+    implicit val owner: TestableOwner = new TestableOwner
+
+    val effects = mutable.Buffer[Effect[Int]]()
+
+    val bus = new EventBus[Int]
+    val metaBus = new EventBus[Signal[Int]]
+
+    val innerSignal = EventStream.merge(bus.events, EventStream.fromValue(11)).startWith(0)
+    val flatStream = metaBus.events.flattenSwitch
+
+    val sub1 = flatStream.foreach(v => effects += Effect("result", v))
+    metaBus.emit(innerSignal)
+
+    assertEquals(effects.toList, List(Effect("result", 0), Effect("result", 11)))
+    effects.clear()
+
+    // -- update the inner signal while the flattened stream is stopped
+
+    val tempSub = innerSignal.foreach(_ => ())
+    sub1.kill()
+    bus.emit(10)
+    tempSub.kill()
+
+    assertEquals(effects.toList, Nil)
+
+    // -- restart
+
+    flatStream.foreach(v => effects += Effect("result", v))
+
+    assertEquals(effects.toList, List(Effect("result", 10), Effect("result", 11)))
   }
 
   it("emits the switched-to signal's initial value before the updates that starting it triggers (trx timing)") {

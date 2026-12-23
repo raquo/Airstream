@@ -7,6 +7,9 @@ import com.raquo.airstream.state.Var
 
 import scala.collection.mutable
 
+/** For how `updates` and `toStream` emit on start, and why, see
+  * https://github.com/raquo/Airstream/blob/master/notes/onStart-batching-vs-ordering.md
+  */
 class StreamFromSignalSpec extends UnitSpec {
 
   // -- signal.updates
@@ -205,7 +208,73 @@ class StreamFromSignalSpec extends UnitSpec {
     effects shouldBe mutable.Buffer()
   }
 
+  it("Signal.updates: no glitch when restarting several streams of the same signal") {
+
+    // When restarting, both streams need to catch up with the signal in the same
+    // transaction, so that `combineWith` emits only once. See `Transaction.onStart.add`.
+
+    val effects = mutable.Buffer[(Int, Int)]()
+
+    val v = Var(1)
+    val combined = v.signal.updates.combineWith(v.signal.map(_ * 10).updates)
+
+    val sub1 = combined.addObserver(Observer(effects += _))(new TestableOwner)
+
+    v.set(2)
+
+    effects.toList shouldBe List((2, 20))
+    effects.clear()
+
+    // --
+
+    sub1.kill()
+    v.set(3)
+    v.set(4)
+
+    effects.toList shouldBe Nil
+
+    combined.addObserver(Observer(effects += _))(new TestableOwner)
+
+    // Catches up with the current state, doesn't replay the missed updates
+    effects.toList shouldBe List((4, 40)) // no (4, 20) or (3, 30)
+  }
+
   // -- signal.toStream --
+
+  it("Signal.toStream: no glitch when starting several streams of the same signal") {
+
+    // Same as for `updates` above, but `toStream` also emits when first started.
+
+    val effects = mutable.Buffer[(Int, Int)]()
+
+    val v = Var(1)
+    val combined = v.signal.toStream.startWith(0)
+      .combineWith(v.signal.map(_ * 10).toStream.startWith(0))
+
+    val sub1 = combined.addObserver(Observer(effects += _))(new TestableOwner)
+
+    effects.toList shouldBe List((0, 0), (1, 10)) // no (1, 0)
+    effects.clear()
+
+    // --
+
+    v.set(2)
+
+    effects.toList shouldBe List((2, 20))
+    effects.clear()
+
+    // --
+
+    sub1.kill()
+    v.set(3)
+
+    effects.toList shouldBe Nil
+
+    combined.addObserver(Observer(effects += _))(new TestableOwner)
+
+    // `combined` is a signal, so it first emits its last known value to the new observer
+    effects.toList shouldBe List((2, 20), (3, 30)) // no (3, 20)
+  }
 
   it("Signal.toStream emits current value on start (unlike Signal.updates)") {
 

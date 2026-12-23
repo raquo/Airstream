@@ -45,7 +45,7 @@ class Transaction(private[Transaction] var code: Transaction => Any) {
   private val depth: Int = Transaction.pendingTransactions.peekStack().fold(1)(_.depth + 1)
 
   if (depth <= Transaction.maxDepth || Transaction.maxDepth == -1) {
-    if (Transaction.onStart._isInSharedStart) {
+    if (Transaction.onStart.isInSharedStart) {
       // This delays scheduling transactions until the end of
       // the shared start transaction
       // println(s">>> onStart.postStartTransactions.push($this)")
@@ -141,12 +141,8 @@ object Transaction {
     */
   object onStart {
 
-    private[Transaction] var _isInSharedStart: Boolean = false
-
-    /** Whether we're executing synchronously inside a shared-start block.
-      * Read by custom sources to decide how to schedule events that are fired onStart.
-      */
-    def isInSharedStart: Boolean = _isInSharedStart
+    /** Whether we're executing synchronously inside a shared-start block. */
+    private[Transaction] var isInSharedStart: Boolean = false
 
     private val pendingCallbacks: JsArray[Transaction => Unit] = JsArray()
 
@@ -157,9 +153,13 @@ object Transaction {
      * updated value), this event will be delayed until the rest of your code
      * in `shared` has finished executing. You can nest `shared` calls if
      * needed, and Airstream will wait for the outermost `shared` block to
-     * finish running before executing all pendingCallbacks. This logic fires
-     * `signal.updates` re-sync events, and single start-emissions of custom
-     * sources (e.g. `fromValue`) - see CustomStreamSource.
+     * finish running before executing all pendingCallbacks. Currently this
+     * logic is only used to let `signal.updates` and `signal.toStream`
+     * catch up with the signal's current value (see `add`).
+     *
+     * All other transactions that are created in the `shared` block, e.g. by
+     * `fromValue` or by Var updates, are delayed too. They run after those
+     * callbacks, one by one, in the order in which they were created.
      *
      * To be more specific, once the outermost `shared` block finishes executing,
      * a new transaction will be created, and inside of it, all pending callbacks
@@ -181,7 +181,7 @@ object Transaction {
      * See https://github.com/raquo/Airstream/#restarting-streams-that-depend-on-signals--signalchanges-
      */
     def shared[A](code: => A, when: Boolean = true): A = {
-      if (_isInSharedStart || !when) {
+      if (isInSharedStart || !when) {
         // - We are already executing inside the `code` argument passed
         //   to another onStart.shared block, so adding another try-catch
         //   block is not necessary: that other block will take care of it.
@@ -189,12 +189,12 @@ object Transaction {
         code
       } else {
         // println("> START SHARED")
-        _isInSharedStart = true
+        isInSharedStart = true
         val result =
           try {
             code
           } finally {
-            _isInSharedStart = false
+            isInSharedStart = false
             resolve()
           }
         // println("< END SHARED")
@@ -206,6 +206,18 @@ object Transaction {
       *
       * This must only be called while an onStart.shared block is executing.
       *
+      * Only use this to catch up with the current state of a signal, like
+      * `signal.updates` does when it's restarted, and only if your stream normally
+      * emits in the same transaction as that signal. For everything else, especially
+      * for emitting new events, create a regular transaction.
+      *
+      * All callbacks run in one transaction, because their signals can be related, in
+      * which case combining the streams would cause a glitch otherwise. This transaction
+      * runs before all others that were created in the `shared` block, including any
+      * Var updates and EventBus events that were fired earlier.
+      *
+      * See notes/onStart-batching-vs-ordering.md for the reasoning behind this.
+      *
       * In Airstream, it's not possible to start an observable without being
       * inside an onStart.shared block (see e.g. [[WritableObservable.addObserver]]
       * and [[WritableObservable.addInternalObserver]]), so this is safe to call
@@ -215,7 +227,7 @@ object Transaction {
       */
     def add(callback: Transaction => Unit): Unit = {
       // println(s"// add callback ${callback.hashCode()}")
-      if (!_isInSharedStart) {
+      if (!isInSharedStart) {
         throw new Exception("Transaction.onStart.add was called outside of a Transaction.onStart.shared block. This is likely a bug in Airstream.")
       }
       pendingCallbacks.push(callback)

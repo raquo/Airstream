@@ -2,6 +2,7 @@ package com.raquo.airstream.combine
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{EventStream, Transaction}
+import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Effect, TestableOwner}
 import com.raquo.airstream.state.Var
 import com.raquo.airstream.util.FeatureFlags
@@ -9,69 +10,90 @@ import com.raquo.airstream.util.FeatureFlags
 import scala.annotation.nowarn
 import scala.collection.mutable
 
-/** Covers https://github.com/raquo/Airstream/issues/144 and MattJ's Discord
-  * report: when merging `EventStream.fromValue(x)` with another stream, the
-  * merged emit order used to depend on the order the parents were *started* in,
-  * not the order they were passed to `merge`.
+/** For the big picture, see https://github.com/raquo/Airstream/blob/master/notes/onStart-batching-vs-ordering.md
   *
-  * Root cause (pre-fix): a custom source (`fromValue` and friends) emitted each
-  * value in `onStart` in its own `new Transaction`. Started together inside one
-  * `Transaction.onStart.shared { ... }` block (as Laminar's mounting does), those
-  * transactions were deferred and scheduled in start order, not topoRank order.
+  * Order of events that merged streams emit on start. See StartEventOrderSpec for how
+  * those events are scheduled in general, and what "#Batching:" comments mean.
   *
-  * The fix has two parts, both gated behind
-  * [[FeatureFlags.V18_TRX_ONSTART_FIX_144]] (default on):
-  *  1. A custom source that emits exactly ONE event on start now emits it via the
-  *     shared-start batch (`Transaction.onStart.add`), like `signal.updates`, so
-  *     simultaneous start-emissions share one transaction. Multi-event sources
-  *     (e.g. `fromSeq`) stay on standalone transactions - see the fromSeq test.
-  *  2. `MergeStream` breaks priority-queue ties by parent (argument) index
-  *     instead of arrival order.
+  * Streams like `fromValue` and `fromSeq` emit each event in its own transaction, in the
+  * order in which they were started. The merged stream starts its parents in the order
+  * they were passed to `merge`, and so its events are in that order too – unless some
+  * parent was already started earlier in the same `Transaction.onStart.shared` block
+  * (e.g. while mounting the same Laminar element), or in the same transaction.
+  * This is what https://github.com/raquo/Airstream/issues/144 is about.
   *
-  * Each flag-sensitive test asserts both the new (flag on) and old (flag off)
-  * behaviour. `combine` is unaffected; `sampleCombine`'s start sample is - see
-  * the tests at the bottom.
+  * If several parents DO emit in the same transaction, like restarted `updates` streams,
+  * the merged stream sorts the events by the parents' topoRank, then by the parents'
+  * order in `merge`, regardless of which one emitted first. The latter is gated by
+  * [[FeatureFlags.V18_MERGE_TIE_BREAK_FIX_144]].
   */
 class MergeStreamStartTransactionOrderSpec extends UnitSpec {
 
-  /** Run `body` with the fix flag forced on/off, restoring it afterwards. */
-  private def withFix144[T](enabled: Boolean)(body: => T): T = {
-    val original: Boolean = FeatureFlags.V18_TRX_ONSTART_FIX_144: @nowarn("msg=deprecated")
-    (FeatureFlags.V18_TRX_ONSTART_FIX_144 = enabled): @nowarn("msg=deprecated")
+  /** Run `body` with the feature flag forced on/off, restoring it afterwards. */
+  private def withTieBreakFix[T](enabled: Boolean)(body: => T): T = {
+    val original: Boolean = FeatureFlags.V18_MERGE_TIE_BREAK_FIX_144: @nowarn("msg=deprecated")
+    (FeatureFlags.V18_MERGE_TIE_BREAK_FIX_144 = enabled): @nowarn("msg=deprecated")
     try {
       body
     } finally {
-      (FeatureFlags.V18_TRX_ONSTART_FIX_144 = original): @nowarn("msg=deprecated")
+      (FeatureFlags.V18_MERGE_TIE_BREAK_FIX_144 = original): @nowarn("msg=deprecated")
     }
   }
 
-  // --- Baseline (no shared start) --------------------------------------------
+  /** Merge the streams, and return the events that the merged stream emits on start. */
+  private def startMerged(isShared: Boolean)(streams: EventStream[Int]*): List[Int] = {
+    val events = mutable.Buffer[Int]()
+    Transaction.onStart.shared(
+      EventStream.merge(streams: _*).foreach(events += _)(new TestableOwner),
+      when = isShared
+    )
+    events.toList
+  }
 
-  it("baseline: merge(fromValue(1), fromValue(2)) emits 1 then 2 when started fresh") {
-    // Not flag-sensitive: with no pre-starting, start order == merge order, so
-    // both the new (shared batch) and old (per-event transaction) schedules emit
-    // 1 then 2. We assert it under both flags to pin that down.
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
-        val effects = mutable.Buffer[Effect[Int]]()
-        val owner = new TestableOwner
+  // --- Parents started by the merged stream ---
 
-        val stream1 = EventStream.fromValue(1)
-        val stream2 = EventStream.fromValue(2)
+  it("emits in the order of merge arguments") {
+    import EventStream.{fromSeq, fromValue}
+    for (isShared <- List(true, false)) {
+      withClue(s"[isShared = $isShared] ") {
+        startMerged(isShared)(fromValue(1), fromValue(2)) shouldBe List(1, 2)
 
-        val mergeStream = stream1.mergeWith(stream2)
+        // #Batching: 2, 1 – the merged stream sorted these events by topoRank
+        startMerged(isShared)(fromValue(1).map(identity), fromValue(2)) shouldBe List(1, 2)
 
-        mergeStream.foreach(v => effects += Effect("merge", v))(owner)
+        startMerged(isShared)(fromSeq(List(1)), fromValue(3)) shouldBe List(1, 3)
 
-        effects.toList shouldBe List(
-          Effect("merge", 1),
-          Effect("merge", 2)
-        )
+        // #Batching: 3, 1, 2 because only single-event streams were batched
+        startMerged(isShared)(fromSeq(List(1, 2)), fromValue(3)) shouldBe List(1, 2, 3)
+        startMerged(isShared)(fromValue(3), fromSeq(List(1, 2))) shouldBe List(3, 1, 2)
+
+        startMerged(isShared)(
+          fromSeq(List(1, 2, 3)),
+          fromSeq(List(10, 20))
+        ) shouldBe List(1, 2, 3, 10, 20)
       }
     }
   }
 
-  it("baseline: if stream2 is already started, merge misses its (already-emitted) value") {
+  it("delaySync doesn't affect events that are emitted on start in separate transactions") {
+    // `delaySync` only affects the order of events in the same transaction
+    // #Batching: "b", "a"
+    for (isShared <- List(true, false)) {
+      withClue(s"[isShared = $isShared] ") {
+        val events = mutable.Buffer[String]()
+        val streamA = EventStream.fromValue("a")
+        val streamB = EventStream.fromValue("b")
+        Transaction.onStart.shared(
+          EventStream.merge(streamA.delaySync(after = streamB), streamB)
+            .foreach(events += _)(new TestableOwner),
+          when = isShared
+        )
+        events.toList shouldBe List("a", "b")
+      }
+    }
+  }
+
+  it("if stream2 is already started, merge misses its (already-emitted) value") {
     val effects = mutable.Buffer[Effect[Int]]()
     val owner = new TestableOwner
 
@@ -94,44 +116,50 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     )
   }
 
-  // --- The bug: ordering depends on start order inside a shared start block ---
+  // --- Parent started earlier in the same `shared` block (#144) ---
 
-  it("inside onStart.shared, merge emits in merge order regardless of start order (only when fixed)") {
-    // This mimics Laminar's onMountCallback / DynamicOwner activation, which
-    // wraps all subscription activations of a mount into onStart.shared. We
-    // start stream2 FIRST inside the block.
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
-        val effects = mutable.Buffer[Effect[Int]]()
+  it("inside onStart.shared, merge emits in the order in which its parents were started") {
+    // #Batching: 1, 2 for the first pair of streams, as requested in #144, but the other
+    // two were the same as now. So, adding `.map` or a second event changed the order.
+    val cases = List(
+      (EventStream.fromValue(1), EventStream.fromValue(2), List(2, 1)),
+      (EventStream.fromValue(1).map(identity), EventStream.fromValue(2), List(2, 1)),
+      (EventStream.fromSeq(List(1, 10)), EventStream.fromSeq(List(2, 20)), List(2, 20, 1, 10))
+    )
+    for (((stream1, stream2, expected), index) <- cases.zipWithIndex) {
+      withClue(s"[case $index] ") {
+        val events = mutable.Buffer[Int]()
         val owner = new TestableOwner
-
-        val stream1 = EventStream.fromValue(1)
-        val stream2 = EventStream.fromValue(2)
 
         Transaction.onStart.shared {
           stream2.foreach(_ => ())(owner) // start stream2 first
-
-          val mergeStream = stream1.mergeWith(stream2)
-
-          mergeStream.foreach(v => effects += Effect("merge", v))(owner)
+          EventStream.merge(stream1, stream2).foreach(events += _)(owner)
         }
 
-        val expected =
-          if (fixEnabled) {
-            // Both land in one transaction, ordered by merge argument index:
-            // 1 then 2, though stream2 started first. MattJ's report, fixed.
-            List(Effect("merge", 1), Effect("merge", 2))
-          } else {
-            // Each in its own transaction, deferred in start order: 2 before 1.
-            List(Effect("merge", 2), Effect("merge", 1))
-          }
-
-        effects.toList shouldBe expected
+        events.toList shouldBe expected
       }
     }
   }
 
-  it("FIXED: reversing which stream starts first does NOT change the emit order") {
+  it("inside onStart.shared, merging a derived stream instead of the started one doesn't affect the order") {
+    // stream2 is still started first, regardless of when `stream2.map` is started
+    // #Batching: 1, 2
+    val events = mutable.Buffer[Int]()
+    val owner = new TestableOwner
+
+    val stream1 = EventStream.fromValue(1)
+    val stream2 = EventStream.fromValue(2)
+
+    Transaction.onStart.shared {
+      stream2.foreach(_ => ())(owner)
+      EventStream.merge(stream1, stream2.map(identity)).foreach(events += _)(owner)
+    }
+
+    events.toList shouldBe List(2, 1)
+  }
+
+  it("inside onStart.shared, adding the other observer after merge preserves merge order") {
+    // #Batching: stream2 = 2, merge = 1, merge = 2
     val effects = mutable.Buffer[Effect[Int]]()
     val owner = new TestableOwner
 
@@ -139,104 +167,57 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     val stream2 = EventStream.fromValue(2)
 
     Transaction.onStart.shared {
-      // stream1 started first: emit order is 1,2 either way here (start order
-      // matches merge order). The discriminating case is the test above, where
-      // stream2 starts first.
-      stream1.foreach(_ => ())(owner)
-
-      val mergeStream = stream1.mergeWith(stream2)
-
-      mergeStream.foreach(v => effects += Effect("merge", v))(owner)
+      stream1.mergeWith(stream2).foreach(v => effects += Effect("merge", v))(owner)
+      stream2.foreach(v => effects += Effect("stream2", v))(owner)
     }
 
     effects.toList shouldBe List(
       Effect("merge", 1),
+      Effect("stream2", 2),
       Effect("merge", 2)
     )
   }
 
-  it("FIXED: without pre-starting, merge emits in merge argument order") {
-    val effects = mutable.Buffer[Effect[Int]]()
-    val owner = new TestableOwner
-
-    val stream1 = EventStream.fromValue(1)
-    val stream2 = EventStream.fromValue(2)
-
-    val mergeStream = stream1.mergeWith(stream2)
-
-    Transaction.onStart.shared {
-      mergeStream.foreach(v => effects += Effect("merge", v))(owner)
-    }
-
-    effects.toList shouldBe List(
-      Effect("merge", 1),
-      Effect("merge", 2)
-    )
-  }
-
-  // --- fromSeq: single-event batches, multi-event stays on its own trx -------
-
-  it("fromSeq still emits all events in order when started standalone") {
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
-        val effects = mutable.Buffer[Effect[Int]]()
-        val owner = new TestableOwner
-
-        EventStream.fromSeq(List(1, 2, 3)).foreach(v => effects += Effect("seq", v))(owner)
-
-        effects.toList shouldBe List(
-          Effect("seq", 1),
-          Effect("seq", 2),
-          Effect("seq", 3)
-        )
+  it("starting stream2 first doesn't affect the order of subsequent events, with one exception") {
+    def log(makeStreams: EventBus[Int] => (EventStream[String], EventStream[String])): List[String] = {
+      val events = mutable.Buffer[String]()
+      val owner = new TestableOwner
+      val bus = new EventBus[Int]
+      val (stream1, stream2) = makeStreams(bus)
+      Transaction.onStart.shared {
+        stream2.foreach(_ => ())(owner) // start stream2 first
+        EventStream.merge(stream1, stream2).foreach(events += _)(owner)
       }
+      bus.emit(1)
+      bus.emit(2)
+      events.toList
     }
-  }
 
-  it("multi-event fromSeq is NOT batched, preserving its internal event order") {
-    // A custom source only batches its start-emission when it emits exactly ONE
-    // event, so multi-event fromSeq stays fully on standalone transactions.
-    // Batching only its first event would let its tail overtake it through the
-    // deferring merge, corrupting fromSeq's order. With the fix on, stream1's `1`
-    // (single, batched) leads and stream2's events follow in order; with it off,
-    // everything is start-ordered, so stream2 (started first) comes before `1`.
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
-        val effects = mutable.Buffer[Effect[Int]]()
-        val owner = new TestableOwner
+    // Both streams emit in the same transaction, so the merged stream sorts their events
+    log { bus =>
+      (bus.events.map(n => s"a$n"), bus.events.map(n => s"b$n"))
+    } shouldBe List("a1", "b1", "a2", "b2")
 
-        val stream1 = EventStream.fromValue(1)
-        val stream2 = EventStream.fromSeq(List(2, 20, 200))
-
-        Transaction.onStart.shared {
-          stream2.foreach(_ => ())(owner) // start the fromSeq first
-          val mergeStream = stream1.mergeWith(stream2)
-          mergeStream.foreach(v => effects += Effect("merge", v))(owner)
-        }
-
-        val expected =
-          if (fixEnabled) {
-            List(Effect("merge", 1), Effect("merge", 2), Effect("merge", 20), Effect("merge", 200))
-          } else {
-            List(Effect("merge", 2), Effect("merge", 20), Effect("merge", 200), Effect("merge", 1))
-          }
-
-        effects.toList shouldBe expected
-      }
-    }
+    // Exception: the same source, but each stream emits in its own new transaction.
+    // Those are created in the order in which the streams were started.
+    log { bus =>
+      (
+        bus.events.flatMapSwitch(n => EventStream.fromValue(s"a$n")),
+        bus.events.flatMapSwitch(n => EventStream.fromValue(s"b$n"))
+      )
+    } shouldBe List("b1", "a1", "b2", "a2")
   }
 
   // --- Contrast: signal.updates orders by topoRank, NOT start order ----------
 
   it("CONTRAST: merge of two signal.updates emits in topoRank order regardless of start order") {
-    // signal.updates always emits its restart value via the shared-start batch
-    // (regardless of this flag), so two merged updates land in one transaction
-    // and the merge queue orders them by topoRank, not start order. The fix makes
-    // single-event custom sources behave the same way. Here updates2 has a HIGHER
-    // topoRank (extra `.map`) and starts FIRST, proving topoRank wins over start
-    // order. Holds under both flags, since distinct ranks need no tie-break.
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
+    // Restarted signal.updates streams emit the values they missed in one shared
+    // transaction, so the merge queue orders them by topoRank, not start order. Here
+    // updates2 has a HIGHER topoRank (extra `.map`) and starts FIRST, proving that
+    // topoRank wins over start order. Holds with and without the tie-break fix,
+    // since distinct ranks need no tie-break.
+    for (fixEnabled <- Seq(true, false)) withTieBreakFix(fixEnabled) {
+      withClue(s"[V18_MERGE_TIE_BREAK_FIX_144 = $fixEnabled] ") {
         val effects = mutable.Buffer[Effect[Int]]()
         val liveOwner = new TestableOwner // keeps the vars' signals alive
         val owner = new TestableOwner
@@ -285,13 +266,10 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
   }
 
   it("equal-rank signal.updates tie-break by merge argument index (only when fixed)") {
-    // Equal-rank parents (the common case for two independent sources) used to
-    // tie-break by arrival/insertion order = start order. With the parent-index
-    // tie-break in MergeStream (part 2 of the fix), they now tie-break by merge
-    // argument order. This isolates part 2 of the fix from part 1, because
-    // signal.updates batches into the shared transaction regardless of the flag.
-    for (fixEnabled <- Seq(true, false)) withFix144(fixEnabled) {
-      withClue(s"[V18_TRX_ONSTART_FIX_144 = $fixEnabled] ") {
+    // Without the fix, ties are broken by which parent emitted first, which in this
+    // case is the one that was started first.
+    for (fixEnabled <- Seq(true, false)) withTieBreakFix(fixEnabled) {
+      withClue(s"[V18_MERGE_TIE_BREAK_FIX_144 = $fixEnabled] ") {
         val effects = mutable.Buffer[Effect[Int]]()
         val liveOwner = new TestableOwner
         val owner = new TestableOwner
@@ -337,57 +315,93 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     }
   }
 
-  // --- combine is NOT affected; sampleCombine's START-time sample IS ---------
+  it("tie-break by merge argument index applies to regular events too (only when fixed)") {
+    // Both parents emit in the same transaction, because they have the same source
+    for (fixEnabled <- Seq(true, false)) withTieBreakFix(fixEnabled) {
+      withClue(s"[V18_MERGE_TIE_BREAK_FIX_144 = $fixEnabled] ") {
+        val events = mutable.Buffer[String]()
+        val owner = new TestableOwner
+
+        val bus = new EventBus[Int]
+        val stream1 = bus.events.map(n => s"a$n")
+        val stream2 = bus.events.map(n => s"b$n")
+
+        stream2.foreach(_ => ())(owner) // start stream2 first
+        EventStream.merge(stream1, stream2).foreach(events += _)(owner)
+
+        bus.emit(1)
+
+        events.toList shouldBe (if (fixEnabled) List("a1", "b1") else List("b1", "a1"))
+      }
+    }
+  }
+
+  it("tie-break by merge argument index overrides the order in EventBus.emit and Var.set (only when fixed)") {
+    for (fixEnabled <- Seq(true, false)) withTieBreakFix(fixEnabled) {
+      withClue(s"[V18_MERGE_TIE_BREAK_FIX_144 = $fixEnabled] ") {
+        val events = mutable.Buffer[Int]()
+        val owner = new TestableOwner
+        val expected = if (fixEnabled) List(1, 2) else List(2, 1)
+
+        val bus1 = new EventBus[Int]
+        val bus2 = new EventBus[Int]
+        EventStream.merge(bus1.events, bus2.events).foreach(events += _)(owner)
+        EventBus.emit(bus2 -> 2, bus1 -> 1)
+        events.toList shouldBe expected
+        events.clear()
+
+        val var1 = Var(0)
+        val var2 = Var(0)
+        EventStream.merge(var1.signal.updates, var2.signal.updates).foreach(events += _)(owner)
+        Var.set(var2 -> 2, var1 -> 1)
+        events.toList shouldBe expected
+      }
+    }
+  }
+
+  // --- combining streams is not affected ---
   //
   // `combine` emits one combined value from the LATEST of each parent, only once
   // all parents have a value, so parent firing order can't reorder anything.
-  //
-  // `sampleCombine` (withCurrentValueOf) emits only when the SAMPLING stream
-  // fires, reading the sampled signal's value at that moment. Pre-fix, if the
-  // sampled's initial event is still in a later transaction, the sample is stale;
-  // the fix puts both in one transaction where topoRank updates the sampled
-  // first. So the fix improves sampleCombine's startup too - see below.
+  // For `withCurrentValueOf`, and for combining signals made from streams that
+  // emit on start, see SampleCombineStartOrderSpec.
 
   it("combineStream(fromValue, fromValue) is start-order-independent") {
-    for { fixEnabled <- Seq(true, false); preStartSecond <- List(false, true) } {
-      withFix144(fixEnabled) {
-        withClue(s"[fix=$fixEnabled, preStartSecond=$preStartSecond] ") {
-          val effects = mutable.Buffer[(Int, Int)]()
-          val owner = new TestableOwner
-          val s1 = EventStream.fromValue(1)
-          val s2 = EventStream.fromValue(2)
+    for (preStartSecond <- List(false, true)) {
+      withClue(s"[preStartSecond=$preStartSecond] ") {
+        val effects = mutable.Buffer[(Int, Int)]()
+        val owner = new TestableOwner
+        val s1 = EventStream.fromValue(1)
+        val s2 = EventStream.fromValue(2)
 
-          Transaction.onStart.shared {
-            if (preStartSecond) {
-              s2.foreach(_ => ())(owner)
-            }
-            s1.combineWith(s2).foreach(effects += _)(owner)
+        Transaction.onStart.shared {
+          if (preStartSecond) {
+            s2.foreach(_ => ())(owner)
           }
-
-          effects.toList shouldBe List((1, 2))
+          s1.combineWith(s2).foreach(effects += _)(owner)
         }
+
+        effects.toList shouldBe List((1, 2))
       }
     }
   }
 
   it("combineSignal(sig1, sig2) is start-order-independent") {
-    for { fixEnabled <- Seq(true, false); preStartSecond <- List(false, true) } {
-      withFix144(fixEnabled) {
-        withClue(s"[fix=$fixEnabled, preStartSecond=$preStartSecond] ") {
-          val effects = mutable.Buffer[(Int, Int)]()
-          val owner = new TestableOwner
-          val v1 = Var(1)
-          val v2 = Var(2)
+    for (preStartSecond <- List(false, true)) {
+      withClue(s"[preStartSecond=$preStartSecond] ") {
+        val effects = mutable.Buffer[(Int, Int)]()
+        val owner = new TestableOwner
+        val v1 = Var(1)
+        val v2 = Var(2)
 
-          Transaction.onStart.shared {
-            if (preStartSecond) {
-              v2.signal.foreach(_ => ())(owner)
-            }
-            v1.signal.combineWith(v2.signal).foreach(effects += _)(owner)
+        Transaction.onStart.shared {
+          if (preStartSecond) {
+            v2.signal.foreach(_ => ())(owner)
           }
-
-          effects.toList shouldBe List((1, 2))
+          v1.signal.combineWith(v2.signal).foreach(effects += _)(owner)
         }
+
+        effects.toList shouldBe List((1, 2))
       }
     }
   }

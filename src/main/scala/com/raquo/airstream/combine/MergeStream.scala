@@ -85,15 +85,16 @@ class MergeStream[A](
 
   private def makeInternalObserver(parent: Observable[A]): InternalParentObserver[A] = {
     /** Events with lower sourcePriority values will be emitted first
-      * if multiple events are fired at the sae time.
+      * if multiple events are fired in the same transaction.
       */
-    val sourcePriority: Int = if (FeatureFlags.V18_TRX_ONSTART_FIX_144: @nowarn("msg=deprecated")) {
-      // Order simultaneous events by topoRank, breaking ties by parent (argument) index rather than
-      // by arrival/start order. This matters now that simultaneously-started
-      // sources (e.g. several `fromValue`-s under one mount) can deliver their
-      // start-emissions in the same transaction - see CustomStreamSource, https://github.com/raquo/airstream/issues/144.
-      // `topoRank * numParents + parentIndex` keeps topoRank dominant since
-      // parentIndex is in [0, numParents) range.
+    val sourcePriority: Int = if (FeatureFlags.V18_MERGE_TIE_BREAK_FIX_144: @nowarn("msg=deprecated")) {
+      // Order by topoRank first, then by the parent's (argument) index. Without the
+      // index, ties are broken by which parent emitted first, and that can depend on
+      // which one was started first, or on the order of arguments in `EventBus.emit`
+      // or `Var.set`.
+      // See https://github.com/raquo/Airstream/issues/144
+      //
+      // topoRank remains dominant, because the index is in [0, numParents) range.
       Protected.topoRank(parent) * numParents + parents.indexOf(parent)
     } else {
       Protected.topoRank(parent)

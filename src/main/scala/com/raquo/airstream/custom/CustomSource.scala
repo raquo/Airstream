@@ -9,6 +9,11 @@ import scala.util.Try
 
 /** Base functionality for a custom observable based on start and stop callbacks.
   *
+  * Every event that you fire is sent in its own transaction, including those that you
+  * fire on start. So, if you need several related values from the same external source,
+  * don't create a custom source for each of them, as combining those causes glitches.
+  * Instead, create one custom source, and derive the values from it with `map`.
+  *
   * See:
   *  - [[com.raquo.airstream.custom.CustomStreamSource]]
   *  - [[com.raquo.airstream.custom.CustomSignalSource]]

@@ -128,8 +128,10 @@ with DynamicImportSignalOps[A] // dynamicImport (Scala 3 only)
     * When re-starting this stream, it emits the signal's new current value
     * iff the signal's value has been updated.
     *
-    * The initial value is emitted in a new transaction, similarly to how
-    * [[EventStream.fromValue]] emits its value on start.
+    * If several `toStream` or restarted `updates` streams are started at the same time,
+    * they emit their signals' current values in one transaction, to avoid glitches when
+    * combining them. This happens before any new events, e.g. those of
+    * [[EventStream.fromValue]]. See [[Transaction.onStart]].
     */
   def toStream: EventStream[A] = new StreamFromSignal[A](parent = this, updatesOnly = false)
 
