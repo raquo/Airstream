@@ -1,6 +1,5 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.core.AirstreamError
 import com.raquo.airstream.ownership.TransferableSubscription.ActivationState
 
 class TransferableSubscriptionSpec extends OwnershipSpec {
@@ -228,7 +227,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
   }
 
   // -- Transfers made while the current owner is activating or deactivating --
-  //  The owner reports being active throughout, but it reaches its subscriptions one by one.
+  //  The owner reaches its subscriptions one by one, so its state can differ from theirs.
 
   it("transfer out of an activating owner, before it reaches this subscription, activates it") {
 
@@ -243,12 +242,12 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     val sub = new TransferableSubscription(() => activationCounter += 1, () => deactivationCounter += 1)
 
     var stateAtTransfer: Option[ActivationState] = None
-    var isOwnerActiveAtTransfer: Option[Boolean] = None
+    var ownerStateAtTransfer: Option[DynamicOwner.ActivationState] = None
 
     // Registered before `sub`, so it runs first when parentOwner1 activates
     DynamicSubscription.subscribeCallback(parentOwner1, _ => {
       stateAtTransfer = Some(sub.activationState)
-      isOwnerActiveAtTransfer = Some(sub.isCurrentOwnerActive)
+      ownerStateAtTransfer = sub.currentOwnerActivationState
       sub.setOwner(parentOwner2)
     })
 
@@ -263,7 +262,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     parentOwner1.activate()
 
     assert(stateAtTransfer.contains(ActivationState.Inactive)) // not reached yet...
-    assert(isOwnerActiveAtTransfer.contains(true)) // ...but its owner already reports active
+    assert(ownerStateAtTransfer.exists(_.isInstanceOf[DynamicOwner.ActivationState.Activating])) // ...but its owner is already activating
 
     assert(activationCounter == 1)
     assert(deactivationCounter == 0)
@@ -303,14 +302,14 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     val sub = new TransferableSubscription(() => activationCounter += 1, () => deactivationCounter += 1)
 
     var stateAtTransfer: Option[ActivationState] = None
-    var isOwnerActiveAtTransfer: Option[Boolean] = None
+    var ownerStateAtTransfer: Option[DynamicOwner.ActivationState] = None
 
     sub.setOwner(parentOwner1) // inactive
 
     // Registered after `sub`, so it runs after `sub` is activated
     DynamicSubscription.subscribeCallback(parentOwner1, _ => {
       stateAtTransfer = Some(sub.activationState)
-      isOwnerActiveAtTransfer = Some(sub.isCurrentOwnerActive)
+      ownerStateAtTransfer = sub.currentOwnerActivationState
       sub.setOwner(parentOwner2)
     })
 
@@ -323,7 +322,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     parentOwner1.activate()
 
     assert(stateAtTransfer.contains(ActivationState.Active))
-    assert(isOwnerActiveAtTransfer.contains(true))
+    assert(ownerStateAtTransfer.exists(_.isInstanceOf[DynamicOwner.ActivationState.Activating]))
 
     assert(activationCounter == 1)
     assert(deactivationCounter == 0)
@@ -363,14 +362,14 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     val sub = new TransferableSubscription(() => activationCounter += 1, () => deactivationCounter += 1)
 
     var stateAtTransfer: Option[ActivationState] = None
-    var isOwnerActiveAtTransfer: Option[Boolean] = None
+    var ownerStateAtTransfer: Option[DynamicOwner.ActivationState] = None
 
     sub.setOwner(parentOwner1) // inactive
 
     // Registered after `sub`, so its cleanup runs after `sub` is deactivated
     DynamicSubscription.unsafe(parentOwner1, owner => new Subscription(owner, cleanup = () => {
       stateAtTransfer = Some(sub.activationState)
-      isOwnerActiveAtTransfer = Some(sub.isCurrentOwnerActive)
+      ownerStateAtTransfer = sub.currentOwnerActivationState
       sub.setOwner(parentOwner2)
     }))
 
@@ -387,7 +386,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     parentOwner1.deactivate()
 
     assert(stateAtTransfer.contains(ActivationState.Inactive)) // already deactivated...
-    assert(isOwnerActiveAtTransfer.contains(true)) // ...but its owner still reports active
+    assert(ownerStateAtTransfer.exists(_.isInstanceOf[DynamicOwner.ActivationState.Deactivating])) // ...but its owner is not done yet
 
     assert(activationCounter == 1)
     assert(deactivationCounter == 1)
@@ -503,12 +502,12 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     val sub = new TransferableSubscription(() => activationCounter += 1, () => deactivationCounter += 1)
 
     var stateAtTransfer: Option[ActivationState] = None
-    var isOwnerActiveAtTransfer: Option[Boolean] = None
+    var ownerStateAtTransfer: Option[DynamicOwner.ActivationState] = None
 
     // Registered before `sub`, so its cleanup runs before `sub` is deactivated
     DynamicSubscription.unsafe(parentOwner1, owner => new Subscription(owner, cleanup = () => {
       stateAtTransfer = Some(sub.activationState)
-      isOwnerActiveAtTransfer = Some(sub.isCurrentOwnerActive)
+      ownerStateAtTransfer = sub.currentOwnerActivationState
       sub.setOwner(parentOwner2)
     }))
 
@@ -527,7 +526,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     parentOwner1.deactivate()
 
     assert(stateAtTransfer.contains(ActivationState.Active))
-    assert(isOwnerActiveAtTransfer.contains(true))
+    assert(ownerStateAtTransfer.exists(_.isInstanceOf[DynamicOwner.ActivationState.Deactivating]))
 
     assert(activationCounter == 0)
     assert(deactivationCounter == 0)
@@ -606,7 +605,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     owner1.deactivate()
     t.assertEvents("deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = false)
-    assert(!owner1.isActive)
+    assertInactive(owner1)
     assert(owner1.numSubscriptions == 1)
     assert(numNextCleanups == 1) // the owner's next subscription is deactivated too
 
@@ -637,7 +636,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     owner1.deactivate()
     t.assertEvents("deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = true)
-    assert(!owner1.isActive)
+    assertInactive(owner1)
     assert(owner1.numSubscriptions == 0)
     assert(owner2.numSubscriptions == 1)
 
@@ -668,7 +667,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
       owner1.deactivate()
       t.assertEvents("deactivate")
       t.assertSub(ActivationState.Inactive, hasOwner = true)
-      assert(!owner1.isActive)
+      assertInactive(owner1)
       assert(owner1.numSubscriptions == 1)
       assert(owner2.numSubscriptions == 0)
 
@@ -708,7 +707,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.assertEvents("deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = true)
     siblings.assertEvents("cleanup:before", "cleanup:after")
-    assert(!owner1.isActive)
+    assertInactive(owner1)
     assert(owner1.numSubscriptions == 3)
     assert(owner2.numSubscriptions == 0)
 
@@ -787,7 +786,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     owner1.deactivate()
     t.assertEvents("deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = false)
-    assert(!owner1.isActive)
+    assertInactive(owner1)
     assert(owner1.numSubscriptions == 0)
     assert(owner2.numSubscriptions == 0)
   }
@@ -817,14 +816,14 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.assertEvents("deactivate")
     siblings1.assertEvents("cleanup:before", "cleanup:after")
     siblings2.assertEvents("activate:before", "activate:after")
-    assert(!owner1.isActive)
-    assert(owner2.isActive)
+    assertInactive(owner1)
+    assertActive(owner2)
     assert(owner1.numSubscriptions == 2)
     assert(owner2.numSubscriptions == 3)
 
     withClue("stays inactive under an active owner (known limitation of refusing the activation):") {
       t.assertSub(ActivationState.Inactive, hasOwner = true)
-      assert(t.sub.isCurrentOwnerActive)
+      assert(t.sub.currentOwnerActivationState.contains(owner2.activationState))
       t.sub.setOwner(owner2)
       t.assertEvents()
       t.assertSub(ActivationState.Inactive, hasOwner = true)
@@ -954,13 +953,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     owner2.activate()
     val t = new SelfChangingSub(_ => throw new Exception("deactivate failed"))
     t.sub.setOwner(owner1)
-    AirstreamError.registerUnhandledErrorCallback(AirstreamError.unsafeRethrowErrorCallback)
-    try {
-      assertThrowsWithMessage("deactivate failed")(t.sub.clearOwner())
-    } finally {
-      AirstreamError.unregisterUnhandledErrorCallback(AirstreamError.unsafeRethrowErrorCallback)
-    }
-    assertUnhandledErrors("deactivate failed")
+    assertRethrowsUnhandled("deactivate failed")(t.sub.clearOwner())
     t.assertEvents("activate", "deactivate")
 
     // The interrupted clearOwner() did not get to forget the old subscription, so we try
@@ -1072,7 +1065,8 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     owner1.activate()
     t.assertEvents("activate", "changed", "deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = true)
-    assert(t.sub.isCurrentOwnerActive)
+    assertActive(owner2)
+    assert(t.sub.currentOwnerActivationState.contains(owner2.activationState))
     assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
 
     withClue("deactivated for the second time:") {
@@ -1194,7 +1188,8 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.sub.setOwner(owner)
     t.assertEvents("activate", "activate", "changed", "deactivate")
     t.assertSub(ActivationState.Inactive, hasOwner = true)
-    assert(t.sub.isCurrentOwnerActive)
+    assertActive(owner)
+    assert(t.sub.currentOwnerActivationState.contains(owner.activationState))
     assert(numAccessesAfterKilled == 1)
 
     withClue("deactivated for the second time:") {
@@ -1264,7 +1259,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
 
     def assertState(isMounted: Boolean): Unit = {
       assert(pilot.activationState == (if (isMounted) ActivationState.Active else ActivationState.Inactive))
-      assert(owner.isActive == isMounted)
+      assertActiveOrInactive(owner, isActive = isMounted)
     }
   }
 
@@ -1331,7 +1326,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
         }
         node.assertUnmounted()
         assert(numHookCalls == 1)
-        assert(parent1.isActive == !isParentDeactivated)
+        assertActiveOrInactive(parent1, isActive = !isParentDeactivated)
         assert(parent2.numSubscriptions == 0)
 
         if (isParentDeactivated) {
@@ -1377,7 +1372,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     node.assertUnmounted()
     sibling.assertUnmounted()
     assert(!node.pilot.hasOwner)
-    assert(!parent.isActive)
+    assertInactive(parent)
     assert(parent.numSubscriptions == 1)
 
     parent.activate()
@@ -1397,7 +1392,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
 
     parent1.deactivate()
     node.assertUnmounted()
-    assert(!parent1.isActive)
+    assertInactive(parent1)
     assert(parent1.numSubscriptions == 0)
     assert(parent2.numSubscriptions == 1)
 
@@ -1427,8 +1422,8 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     node.assertUnmounted()
     siblingBefore.assertMounted()
     siblingAfter.assertMounted()
-    assert(!parent1.isActive)
-    assert(parent2.isActive)
+    assertInactive(parent1)
+    assertActive(parent2)
     assert(parent1.numSubscriptions == 0)
     assert(parent2.numSubscriptions == 3)
 

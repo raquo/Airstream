@@ -1,6 +1,6 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.core.{AirstreamError, EventStream}
+import com.raquo.airstream.core.EventStream
 import com.raquo.airstream.fixtures.{TestableOneTimeOwner, TestableOwner}
 import com.raquo.airstream.ownership.TransferableSubscription.ActivationState
 
@@ -48,7 +48,7 @@ class CallbackErrorsSpec extends OwnershipSpec {
     }
 
     def assertOwner(isActive: Boolean, numSubscriptions: Int): Unit = {
-      assert(dynOwner.isActive == isActive)
+      assertActiveOrInactive(dynOwner, isActive = isActive)
       assert(dynOwner.numSubscriptions == numSubscriptions)
     }
   }
@@ -458,13 +458,7 @@ class CallbackErrorsSpec extends OwnershipSpec {
     val f = new Fixture
     f.addSub("1")
     f.throwingActivations = Set("1")
-    AirstreamError.registerUnhandledErrorCallback(AirstreamError.unsafeRethrowErrorCallback)
-    try {
-      assertThrowsWithMessage("activate:1 failed")(f.dynOwner.activate())
-    } finally {
-      AirstreamError.unregisterUnhandledErrorCallback(AirstreamError.unsafeRethrowErrorCallback)
-    }
-    assertUnhandledErrors("activate:1 failed")
+    assertRethrowsUnhandled("activate:1 failed")(f.dynOwner.activate())
   }
 
   // -- TransferableSubscription --

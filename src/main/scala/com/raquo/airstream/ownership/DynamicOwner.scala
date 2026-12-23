@@ -1,6 +1,7 @@
 package com.raquo.airstream.ownership
 
 import com.raquo.airstream.core.{AirstreamError, Named, Transaction}
+import com.raquo.airstream.ownership.DynamicOwner.ActivationState
 import com.raquo.airstream.util.{FeatureFlags, JsResilientIterator}
 import com.raquo.ew.JsArray
 
@@ -13,6 +14,12 @@ import scala.annotation.nowarn
   *
   * If activating or deactivating a subscription throws an error, that error is sent to
   * [[AirstreamError.sendUnhandledError]], and does not affect the other subscriptions.
+  *
+  * Redundant [[activate]] and [[deactivate]] calls, e.g. activating an owner that is
+  * already active, do nothing except report error to [[AirstreamError.sendUnhandledError]],
+  * because the owner ends up in the desired state anyway. Conflicting calls throw:
+  * subscriptions can't activate the owner while it's deactivating, or deactivate it while
+  * it's activating.
   *
   * @param onAccessAfterKilled
   *          Called if you attempt to use any Owner created by this DynamicOwner
@@ -35,32 +42,84 @@ extends Named {
   /** Legacy variable used for pre-V18 deferred removals logic (behind feature flag) */
   private val pendingSubscriptionRemovals: JsArray[DynamicSubscription] = JsArray()
 
-  private var _maybeCurrentOwner: Option[Owner] = None
+  private var _activationState: ActivationState = ActivationState.Inactive
 
-  @inline def maybeCurrentOwner: Option[Owner] = _maybeCurrentOwner
+  /** Whether this owner is active, inactive, or in the process of switching between
+    * those two. See [[DynamicOwner.ActivationState]] for when exactly it changes.
+    */
+  def activationState: ActivationState = _activationState
 
-  @inline def isActive: Boolean = _maybeCurrentOwner.isDefined
+  /** The non-dynamic owner that subscriptions are currently activated with.
+    *
+    * Note: this is also defined while this owner is activating or deactivating. Use
+    * [[activationState]] if you need to tell those apart from being fully active.
+    */
+  @inline def maybeCurrentOwner: Option[Owner] = activationState.maybeOwner
 
   @inline def hasSubscriptions: Boolean = numSubscriptions != 0
 
   /** Exposing this for testing mostly. Outside world should not need to know anything about this owner's subscriptions. */
   @inline def numSubscriptions: Int = subscriptions.length
 
-  // @Note[API] We don't allow activating the DynamicOwner *while* it is being deactivated (and vice versa)
-  //  - Currently this is enforced with isActive checks combined with the timing of updating `_maybeCurrentOwner`
-  //    inside activate / deactivate methods.
-  //  - That's a bit fragile, keep in mind
-
-  // --
-
+  /** Activate all subscriptions.
+    *
+    * If this owner is already active or activating, do nothing,
+    * just report error to [[AirstreamError.sendUnhandledError]].
+    *
+    * Throws if this owner is currently deactivating, i.e. if called from inside one of
+    * its subscriptions' cleanup.
+    */
   def activate(): Unit = {
-    if (!isActive) {
-      Transaction.onStart.shared {
-        val newOwner = new OneTimeOwner(onAccessAfterKilled)
-        _maybeCurrentOwner = Some(newOwner)
+    activationState match {
+      case ActivationState.Inactive =>
+        activateNow()
+      case ActivationState.Active(_) =>
+        AirstreamError.sendUnhandledError(
+          new Exception(s"Can not activate $this: it is already active")
+        )
+      case ActivationState.Activating(_) =>
+        AirstreamError.sendUnhandledError(
+          new Exception(s"Can not activate $this: it is already activating")
+        )
+      case ActivationState.Deactivating(_) =>
+        throw new Exception(s"Can not activate $this: it is currently deactivating")
+    }
+  }
+
+  /** Deactivate all subscriptions.
+    *
+    * If this owner is already inactive or deactivating, do nothing,
+    * just report error to [[AirstreamError.sendUnhandledError]].
+    *
+    * Throws if this owner is currently activating, i.e. if called while [[activate]] is
+    * running, from inside one of its subscriptions' `activate` callback. This includes
+    * observers of signals' initial values, but not of events emitted on start.
+    */
+  def deactivate(): Unit = {
+    activationState match {
+      case ActivationState.Active(currentOwner) =>
+        deactivateNow(currentOwner)
+      case ActivationState.Inactive =>
+        AirstreamError.sendUnhandledError(
+          new Exception(s"Can not deactivate $this: it is not active")
+        )
+      case ActivationState.Deactivating(_) =>
+        AirstreamError.sendUnhandledError(
+          new Exception(s"Can not deactivate $this: it is already deactivating")
+        )
+      case ActivationState.Activating(_) =>
+        throw new Exception(s"Can not deactivate $this: it is currently activating")
+    }
+  }
+
+  private def activateNow(): Unit = {
+    Transaction.onStart.shared {
+      val newOwner = new OneTimeOwner(onAccessAfterKilled)
+      _activationState = ActivationState.Activating(newOwner)
+      try {
         if (FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145: @nowarn("msg=deprecated")) {
           // Note: this does NOT iterate over any subscriptions that are added during the iteration.
-          // Such new subs are activated in `addSubscription` below (since `_maybeCurrentOwner` is already set above).
+          // Such new subs are activated in `addSubscription` below (since `_activationState` is already set above).
           subscriptions.forEachExisting { sub =>
             sub.onActivate(newOwner)
           }
@@ -77,16 +136,20 @@ extends Named {
           removePendingSubscriptionsNow()
           isSafeToRemoveSubscription = true
         }
+      } finally {
+        // Must be done inside of the `shared` block, because events that are emitted on
+        // start are sent at the end of that block, and their observers are allowed to
+        // deactivate this owner.
+        _activationState = ActivationState.Active(newOwner)
       }
-    } else {
-      throw new Exception(s"Can not activate $this: it is already active")
     }
   }
 
-  def deactivate(): Unit = {
+  private def deactivateNow(currentOwner: Owner): Unit = {
     // println(s"    - deactivating $this (numSubs=${subscriptions.length})")
-    if (isActive) {
-      Transaction.onStart.shared {
+    Transaction.onStart.shared {
+      _activationState = ActivationState.Deactivating(currentOwner)
+      try {
         // println(s"> deactivate $this")
 
         // We need to first deactivate all dynamic subscriptions.
@@ -100,7 +163,7 @@ extends Named {
           // After DynamicSubscription-s were removed from the DynamicOwner,
           // we can now kill any other subscriptions that the user might
           // have added to the current non-dynamic Owner.
-          _maybeCurrentOwner.foreach(_._killSubscriptions())
+          currentOwner._killSubscriptions()
 
         } else {
           isSafeToRemoveSubscription = false
@@ -109,17 +172,23 @@ extends Named {
 
           removePendingSubscriptionsNow()
 
-          _maybeCurrentOwner.foreach(_._killSubscriptions())
+          currentOwner._killSubscriptions()
 
           removePendingSubscriptionsNow()
 
           isSafeToRemoveSubscription = true
         }
 
-        _maybeCurrentOwner = None
+        // This must run inside the `shared` block, because it needs to happen
+        // before the events emitted while deactivating (e.g. by cleanup
+        // functions), which are sent at the end of the `shared` block.
+        _activationState = ActivationState.Inactive
+      } catch {
+        case err: Throwable =>
+          // We're not done deactivating, so let the caller try again.
+          _activationState = ActivationState.Active(currentOwner)
+          throw err
       }
-    } else {
-      throw new Exception(s"Can not deactivate $this: it is not active")
     }
   }
 
@@ -132,7 +201,7 @@ extends Named {
     } else {
       subscriptions.append(subscription)
     }
-    _maybeCurrentOwner.foreach { o =>
+    maybeCurrentOwner.foreach { o =>
       subscription.onActivate(o)
     }
   }
@@ -152,7 +221,7 @@ extends Named {
     // this sub neither skips a not-yet-activated sub, nor re-visits a shifted one.
     val removed = subscriptions.remove(subscription)
     if (removed) {
-      if (isActive) {
+      if (maybeCurrentOwner.isDefined) {
         subscription.onDeactivate()
       }
     } else {
@@ -170,5 +239,31 @@ extends Named {
       val subscriptionToRemove = pendingSubscriptionRemovals.shift()
       removeSubscriptionNow(subscriptionToRemove)
     }
+  }
+}
+
+object DynamicOwner {
+
+  /** State of the [[DynamicOwner]] itself, as opposed to that of its subscriptions, which
+    * are activated and deactivated one by one.
+    *
+    * Includes the non-dynamic owner that subscriptions are currently activated with, so
+    * that we don't need to keep it in sync with the state.
+    */
+  sealed abstract class ActivationState(val maybeOwner: Option[Owner])
+
+  object ActivationState {
+
+    /** Not activated yet, or done deactivating all subscriptions */
+    case object Inactive extends ActivationState(maybeOwner = None)
+
+    /** While we're activating subscriptions, one by one */
+    final case class Activating(owner: Owner) extends ActivationState(Some(owner))
+
+    /** Done activating all subscriptions, and not deactivating them yet */
+    final case class Active(owner: Owner) extends ActivationState(Some(owner))
+
+    /** While we're deactivating subscriptions, one by one */
+    final case class Deactivating(owner: Owner) extends ActivationState(Some(owner))
   }
 }
