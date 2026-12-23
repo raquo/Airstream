@@ -79,6 +79,10 @@ class TransferableSubscription(
     *       subscription's own `deactivate()` callback. Transferring to an inactive
     *       owner, or calling [[clearOwner]], is allowed there.
     *
+    * Note: An owner that is currently deactivating counts as inactive: if this
+    *       subscription is active, it's deactivated, and won't be activated until that
+    *       owner is activated again.
+    *
     * Note: If you transfer to an inactive owner inside `deactivate()`, don't activate
     *       that owner until `deactivate()` is done. Otherwise, we send an error to
     *       unhandled, and this subscription remains inactive, even though its owner is
@@ -114,14 +118,16 @@ class TransferableSubscription(
     if (maybeSubscription.exists(_.isOwnedBy(nextOwner))) {
       // Owner is the same – do nothing
     } else {
-      if (nextOwner.maybeCurrentOwner.isDefined) {
+      val isNextOwnerActiveOrActivating =
+        nextOwner.activationState.isActiveOrActivating
+      if (isNextOwnerActiveOrActivating) {
         ensureNotDeactivating()
       }
       ensureNotKilling()
 
       // We check our own activation state rather than the current owner's – see
       // [[currentOwnerActivationState]].
-      isLiveTransferInProgress = nextOwner.maybeCurrentOwner.isDefined && (
+      isLiveTransferInProgress = isNextOwnerActiveOrActivating && (
         activationState == ActivationState.Active || activationState == ActivationState.Activating
       )
 

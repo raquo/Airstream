@@ -776,8 +776,6 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     val t = new SelfChangingSub(sub => {
       sub.clearOwner()
       assertThrowsWithMessage(deactivatingMessage)(sub.setOwner(owner2))
-      // owner1 is active until it's done deactivating
-      assertThrowsWithMessage(deactivatingMessage)(sub.setOwner(owner1))
     })
     t.sub.setOwner(owner1)
     owner1.activate()
@@ -789,6 +787,72 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     assertInactive(owner1)
     assert(owner1.numSubscriptions == 0)
     assert(owner2.numSubscriptions == 0)
+  }
+
+  itInBothRemovalModes("transfer back to the same, still deactivating owner inside deactivate() - after clearOwner in the same callback") {
+    val owner1 = makeDynamicOwner()
+    val t = new SelfChangingSub(sub => {
+      sub.clearOwner()
+      sub.setOwner(owner1)
+    })
+    t.sub.setOwner(owner1)
+    owner1.activate()
+    t.assertEvents("activate")
+
+    owner1.deactivate()
+    t.assertEvents("deactivate")
+    t.assertSub(ActivationState.Inactive, hasOwner = true)
+    assertInactive(owner1)
+    assert(owner1.numSubscriptions == 1)
+
+    owner1.activate()
+    t.assertEvents("activate")
+    t.assertSub(ActivationState.Active, hasOwner = true)
+
+    owner1.deactivate()
+    t.assertEvents("deactivate")
+    assertUnhandledErrors()
+  }
+
+  for (isActiveBefore <- List(true, false)) {
+    itInBothRemovalModes(s"transfer to an owner that is deactivating leaves the subscription inactive [active before = $isActiveBefore]") {
+      val owner1 = makeDynamicOwner()
+      val owner2 = makeDynamicOwner()
+      val t = new SelfChangingSub(_ => ())
+      t.sub.setOwner(owner1)
+      if (isActiveBefore) {
+        owner1.activate()
+        t.assertEvents("activate")
+      }
+
+      var isTransferred = false
+      DynamicSubscription.unsafe(owner2, new Subscription(_, cleanup = () => {
+        if (!isTransferred) {
+          isTransferred = true
+          t.sub.setOwner(owner2)
+          // Not a live transfer, because owner2 won't activate it now
+          t.assertEvents((if (isActiveBefore) List("deactivate") else Nil): _*)
+          t.assertSub(ActivationState.Inactive, hasOwner = true)
+        }
+      }))
+      owner2.activate()
+
+      owner2.deactivate()
+      assert(isTransferred)
+      t.assertEvents()
+      t.assertSub(ActivationState.Inactive, hasOwner = true)
+      assert(owner1.numSubscriptions == 0)
+      assert(owner2.numSubscriptions == 2)
+
+      owner2.activate()
+      t.assertEvents("activate")
+      t.assertSub(ActivationState.Active, hasOwner = true)
+
+      owner2.deactivate()
+      t.assertEvents("deactivate")
+      t.assertSub(ActivationState.Inactive, hasOwner = true)
+      assertUnhandledErrors()
+    }
   }
 
   itInBothRemovalModes("transfer to an inactive owner inside deactivate(), then activating that owner in the same callback, is refused") {

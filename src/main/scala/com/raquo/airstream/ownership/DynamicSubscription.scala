@@ -14,7 +14,9 @@ import com.raquo.airstream.eventbus.WriteBus
   * and once that is done, it will remain dead forever.
   *
   * Note that the dynamic subscription is only activated upon creation if its owner is
-  * already active. Otherwise, it's activated when the owner is activated.
+  * already active (or activating). Otherwise, it's activated the next time that the
+  * owner is activated. This includes subscriptions created while the owner is
+  * deactivating, e.g. inside another subscription's cleanup.
   *
   * The subscription created by `activate` must not be killed externally,
   * otherwise an error will be reported to [[AirstreamError.sendUnhandledError]]
@@ -67,13 +69,6 @@ class DynamicSubscription private (
     // println(s"      - activating $this")
     Transaction.onStart.shared {
       isPendingDeactivation = false // ensure this, in case we've called `onDeactivate` while sub was deactivated.
-      // #TODO[Bug] Temporary workaround. If this was added while the owner was already
-      //  deactivating, this still contains a dead subscription, and then `kill()`-ing this
-      //  inside `activate` would leave the new inner subscription running.
-      //  - Proper fix: don't activate subscriptions added to a deactivating owner.
-      //  - See #7 in BUGS.md, and "subscription added while the owner is deactivating"
-      //    tests in DynamicSubscriptionSpec.
-      maybeCurrentSubscription = None
       try {
         maybeCurrentSubscription = activate(owner)
         if (isPendingDeactivation) {

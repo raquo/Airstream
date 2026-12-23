@@ -192,7 +192,10 @@ extends Named {
     }
   }
 
-  /** @param prepend  - If true, dynamic owner will prepend subscription to the list instead of appending.
+  /** The subscription is activated immediately if this owner is active or activating.
+    * Otherwise, it's activated the next time this owner is activated.
+    *
+    * @param prepend  - If true, dynamic owner will prepend subscription to the list instead of appending.
     *                   This affects activation and deactivation order of subscriptions.
     */
   private[ownership] def addSubscription(subscription: DynamicSubscription, prepend: Boolean): Unit = {
@@ -201,8 +204,17 @@ extends Named {
     } else {
       subscriptions.append(subscription)
     }
-    maybeCurrentOwner.foreach { o =>
-      subscription.onActivate(o)
+    // Ordered by how common these are in Laminar #performance
+    activationState match {
+      case ActivationState.Inactive =>
+        ()
+      case ActivationState.Activating(currentOwner) =>
+        subscription.onActivate(currentOwner)
+      case ActivationState.Active(currentOwner) =>
+        subscription.onActivate(currentOwner)
+      case ActivationState.Deactivating(_) =>
+        // There is no point in activating this subscription only to deactivate it right away.
+        ()
     }
   }
 
@@ -249,21 +261,32 @@ object DynamicOwner {
     *
     * Includes the non-dynamic owner that subscriptions are currently activated with, so
     * that we don't need to keep it in sync with the state.
+    *
+    * @param isActiveOrActivating Whether subscriptions added to the owner in this state
+    *                             are activated immediately. Unlike `maybeOwner.isDefined`,
+    *                             this is false while the owner is deactivating.
     */
-  sealed abstract class ActivationState(val maybeOwner: Option[Owner])
+  sealed abstract class ActivationState(
+    val maybeOwner: Option[Owner],
+    val isActiveOrActivating: Boolean
+  )
 
   object ActivationState {
 
     /** Not activated yet, or done deactivating all subscriptions */
-    case object Inactive extends ActivationState(maybeOwner = None)
+    case object Inactive
+    extends ActivationState(maybeOwner = None, isActiveOrActivating = false)
 
     /** While we're activating subscriptions, one by one */
-    final case class Activating(owner: Owner) extends ActivationState(Some(owner))
+    final case class Activating(owner: Owner)
+    extends ActivationState(maybeOwner = Some(owner), isActiveOrActivating = true)
 
     /** Done activating all subscriptions, and not deactivating them yet */
-    final case class Active(owner: Owner) extends ActivationState(Some(owner))
+    final case class Active(owner: Owner)
+    extends ActivationState(maybeOwner = Some(owner), isActiveOrActivating = true)
 
     /** While we're deactivating subscriptions, one by one */
-    final case class Deactivating(owner: Owner) extends ActivationState(Some(owner))
+    final case class Deactivating(owner: Owner)
+    extends ActivationState(maybeOwner = Some(owner), isActiveOrActivating = false)
   }
 }
