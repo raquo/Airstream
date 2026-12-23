@@ -1,8 +1,9 @@
 package com.raquo.airstream.ownership
 
-import com.raquo.airstream.core.Observer
+import com.raquo.airstream.core.{EventStream, Observer}
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.Effect
+import com.raquo.airstream.ownership.DynamicOwner.ActivationState
 import com.raquo.airstream.state.Var
 
 import scala.collection.mutable
@@ -62,7 +63,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
     bus1.writer.onNext(100)
 
     effects shouldBe mutable.Buffer()
-    dynOwner.isActive shouldBe false
+    assertInactive(dynOwner)
     dynOwner.maybeCurrentOwner shouldBe None
 
     // --
@@ -70,7 +71,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
     dynOwner.activate()
 
     effects shouldBe mutable.Buffer()
-    dynOwner.isActive shouldBe true
+    assertActive(dynOwner)
 
     // --
 
@@ -172,7 +173,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -217,7 +218,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -260,7 +261,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -305,7 +306,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -350,7 +351,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -403,7 +404,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -458,7 +459,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
       // Add the subs to dyn owner in strict order
       val _ = (dynSub1, dynSub2, dynSub3)
 
-      assertEquals(dynOwner.isActive, false)
+      assertInactive(dynOwner)
       assertEquals(effects.toList, Nil)
 
       // --
@@ -619,9 +620,8 @@ class DynamicOwnerSpec extends OwnershipSpec {
 
     lazy val sub1: DynamicSubscription = addSub("1") {
       sub1.kill()
-      val error = intercept[Exception](dynOwner.deactivate())
-      assert(error.getMessage.contains("already iterating"))
-      assert(dynOwner.isActive)
+      assertThrowsWithMessage(s"Can not deactivate $dynOwner: it is currently activating")(dynOwner.deactivate())
+      assertActivating(dynOwner)
     }
     val _ = sub1
     addSub("2")(())
@@ -630,7 +630,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
     withClue("activate:") {
       dynOwner.activate()
       assert(events == List("activate:1", "deactivate:1", "activate:2", "activate:3"))
-      assert(dynOwner.isActive)
+      assertActive(dynOwner)
       assert(dynOwner.numSubscriptions == 2)
       events = Nil
     }
@@ -638,7 +638,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
     withClue("deactivate:") {
       dynOwner.deactivate()
       assert(events == List("deactivate:2", "deactivate:3"))
-      assert(!dynOwner.isActive)
+      assertInactive(dynOwner)
       assert(dynOwner.numSubscriptions == 2)
     }
   }
@@ -697,7 +697,7 @@ class DynamicOwnerSpec extends OwnershipSpec {
           survivors.map(id => s"deactivate:$id"),
           List("deactivate:new") // together with the current owner
         ))
-        assert(!dynOwner.isActive)
+        assertInactive(dynOwner)
         assert(dynOwner.numSubscriptions == 3)
         events = Nil
       }
@@ -715,5 +715,374 @@ class DynamicOwnerSpec extends OwnershipSpec {
         assert(dynOwner.numSubscriptions == 3)
       }
     }
+  }
+
+  // -- Activation state --
+
+  itInBothRemovalModes("activation state, as reported by the owner and its subscriptions") {
+    val dynOwner = makeDynamicOwner()
+    val log = new EventLog {}
+    var innerOwners: List[Owner] = Nil
+
+    def assertState(state: ActivationState): Unit = {
+      assert(dynOwner.activationState == state)
+      assert(dynOwner.maybeCurrentOwner == state.maybeOwner)
+      assert(dynSub.ownerActivationState == state)
+      assert(transferableSub.currentOwnerActivationState.contains(state))
+    }
+
+    lazy val transferableSub: TransferableSubscription = new TransferableSubscription(
+      activate = () => log.log("activate:transferable"),
+      deactivate = () => log.log("cleanup:transferable")
+    )
+
+    lazy val dynSub: DynamicSubscription = DynamicSubscription.unsafe(dynOwner, owner => {
+      log.log("activate")
+      innerOwners = innerOwners :+ owner
+      assertState(ActivationState.Activating(owner))
+      new Subscription(owner, cleanup = () => {
+        log.log("cleanup")
+        assertState(ActivationState.Deactivating(owner))
+      })
+    })
+
+    assert(transferableSub.currentOwnerActivationState.isEmpty)
+    transferableSub.setOwner(dynOwner)
+    assertState(ActivationState.Inactive)
+
+    for (ix <- 0 to 1) {
+      withClue(s"activation #$ix:") {
+        dynOwner.activate()
+        log.assertEvents("activate:transferable", "activate")
+        assert(innerOwners.size == ix + 1)
+        assert(innerOwners.distinct.size == ix + 1) // each activation gets a new owner
+        assertState(ActivationState.Active(innerOwners(ix)))
+      }
+      withClue(s"deactivation #$ix:") {
+        dynOwner.deactivate()
+        log.assertEvents("cleanup:transferable", "cleanup")
+        assertState(ActivationState.Inactive)
+      }
+    }
+
+    withClue("no owner:") {
+      transferableSub.clearOwner()
+      assert(transferableSub.currentOwnerActivationState.isEmpty)
+    }
+  }
+
+  // -- Redundant and conflicting activate() / deactivate() calls --
+
+  /** An owner with three dynamic subscriptions. #2 runs custom code, and also creates a
+    * plain subscription that belongs to the owner's current non-dynamic owner. That one is
+    * killed after all the dynamic subscriptions are deactivated.
+    */
+  private class RepeatedCallsFixture(
+    onActivate: DynamicOwner => Unit = _ => (),
+    onCleanup: DynamicOwner => Unit = _ => (),
+    onPlainCleanup: DynamicOwner => Unit = _ => ()
+  ) extends EventLog {
+
+    val dynOwner: DynamicOwner = makeDynamicOwner()
+
+    val alreadyActive: String = s"Can not activate $dynOwner: it is already active"
+
+    val alreadyActivating: String = s"Can not activate $dynOwner: it is already activating"
+
+    val currentlyDeactivating: String = s"Can not activate $dynOwner: it is currently deactivating"
+
+    val notActive: String = s"Can not deactivate $dynOwner: it is not active"
+
+    val alreadyDeactivating: String = s"Can not deactivate $dynOwner: it is already deactivating"
+
+    val currentlyActivating: String = s"Can not deactivate $dynOwner: it is currently activating"
+
+    List("1", "2", "3").foreach { id =>
+      DynamicSubscription.unsafe(dynOwner, owner => {
+        log(s"activate:$id")
+        if (id == "2") {
+          val _ = new Subscription(owner, cleanup = () => {
+            log("cleanup:plain")
+            onPlainCleanup(dynOwner)
+            log("cleanup:plain done")
+          })
+          onActivate(dynOwner)
+          log("activate:2 done")
+        }
+        new Subscription(owner, cleanup = () => {
+          log(s"cleanup:$id")
+          if (id == "2") {
+            onCleanup(dynOwner)
+            log("cleanup:2 done")
+          }
+        })
+      })
+    }
+
+    def assertActivated(): Unit = {
+      assertEvents("activate:1", "activate:2", "activate:2 done", "activate:3")
+      assertActive(dynOwner)
+      assert(dynOwner.numSubscriptions == 3)
+    }
+
+    def assertDeactivated(): Unit = {
+      assertEvents(
+        "cleanup:1", "cleanup:2", "cleanup:2 done", "cleanup:3",
+        "cleanup:plain", "cleanup:plain done"
+      )
+      assertInactive(dynOwner)
+      assert(dynOwner.numSubscriptions == 3)
+    }
+
+    /** Activate and deactivate once more. If the callbacks cause errors, they do it each
+      * time.
+      */
+    def assertStillWorks(activationErrors: List[String] = Nil, deactivationErrors: List[String] = Nil): Unit = {
+      withClue("activate again:") {
+        dynOwner.activate()
+        assertUnhandledErrors(activationErrors: _*)
+        assertActivated()
+      }
+      withClue("deactivate again:") {
+        dynOwner.deactivate()
+        assertUnhandledErrors(deactivationErrors: _*)
+        assertDeactivated()
+      }
+    }
+  }
+
+  itInBothRemovalModes("activate() of an active owner is reported, and does nothing else") {
+    val f = new RepeatedCallsFixture
+    f.dynOwner.activate()
+    f.assertActivated()
+    val innerOwner = f.dynOwner.maybeCurrentOwner
+
+    f.dynOwner.activate()
+    assertUnhandledErrors(f.alreadyActive)
+    f.assertEvents()
+    assertActive(f.dynOwner)
+    assert(innerOwner.nonEmpty)
+    assert(f.dynOwner.maybeCurrentOwner == innerOwner)
+
+    f.dynOwner.deactivate()
+    f.assertDeactivated()
+    f.assertStillWorks()
+  }
+
+  itInBothRemovalModes("deactivate() of an inactive owner is reported, and does nothing else") {
+    val f = new RepeatedCallsFixture
+
+    withClue("never activated:") {
+      f.dynOwner.deactivate()
+      assertUnhandledErrors(f.notActive)
+      f.assertEvents()
+      assertInactive(f.dynOwner)
+    }
+
+    f.assertStillWorks()
+
+    withClue("already deactivated:") {
+      f.dynOwner.deactivate()
+      assertUnhandledErrors(f.notActive)
+      f.assertEvents()
+      assertInactive(f.dynOwner)
+    }
+
+    f.assertStillWorks()
+  }
+
+  itInBothRemovalModes("activate() while the owner is activating is reported, and does nothing else") {
+    val f = new RepeatedCallsFixture(onActivate = dynOwner => {
+      dynOwner.activate()
+      assertActivating(dynOwner)
+    })
+    f.assertStillWorks(activationErrors = List(f.alreadyActivating))
+    f.assertStillWorks(activationErrors = List(f.alreadyActivating))
+  }
+
+  itInBothRemovalModes("deactivate() while the owner is activating is refused") {
+    // The error is thrown inside subscription #2's `activate`
+    val f = new RepeatedCallsFixture(onActivate = dynOwner => {
+      try dynOwner.deactivate() finally assertActivating(dynOwner)
+    })
+    f.dynOwner.activate()
+    assertUnhandledErrors(f.currentlyActivating)
+    f.assertEvents("activate:1", "activate:2", "activate:3")
+    assertActive(f.dynOwner)
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1", "cleanup:3", "cleanup:plain", "cleanup:plain done")
+    assertInactive(f.dynOwner)
+  }
+
+  itInBothRemovalModes("deactivate() while the owner is deactivating is reported, and does nothing else") {
+    def deactivateAgain(dynOwner: DynamicOwner): Unit = {
+      dynOwner.deactivate()
+      assertDeactivating(dynOwner)
+    }
+
+    val f = new RepeatedCallsFixture(onCleanup = deactivateAgain, onPlainCleanup = deactivateAgain)
+    val errors = List(f.alreadyDeactivating, f.alreadyDeactivating)
+    f.assertStillWorks(deactivationErrors = errors)
+    f.assertStillWorks(deactivationErrors = errors)
+  }
+
+  itInBothRemovalModes("activate() while the owner is deactivating is refused") {
+    lazy val f: RepeatedCallsFixture = new RepeatedCallsFixture(onCleanup = tryActivate, onPlainCleanup = tryActivate)
+
+    def tryActivate(dynOwner: DynamicOwner): Unit = {
+      assertDeactivating(dynOwner)
+      assertThrowsWithMessage(f.currentlyDeactivating)(dynOwner.activate())
+      assertDeactivating(dynOwner)
+    }
+
+    f.assertStillWorks()
+    f.assertStillWorks()
+  }
+
+  itInBothRemovalModes("subscription that's added to an active owner can deactivate it") {
+    // The owner is done activating at this point, so there is no conflict.
+    val f = new RepeatedCallsFixture
+    f.dynOwner.activate()
+    f.assertActivated()
+
+    DynamicSubscription.subscribeCallback(f.dynOwner, _ => {
+      f.log("activate:4")
+      f.dynOwner.deactivate()
+      assertInactive(f.dynOwner)
+      f.log("activate:4 done")
+    })
+    f.assertEvents(
+      "activate:4",
+      "cleanup:1", "cleanup:2", "cleanup:2 done", "cleanup:3",
+      "cleanup:plain", "cleanup:plain done",
+      "activate:4 done"
+    )
+    assertInactive(f.dynOwner)
+  }
+
+  itInBothRemovalModes("events emitted on start can deactivate and re-activate the owner") {
+    // Those events are sent when all the subscriptions are done activating or deactivating,
+    // so there is no conflict.
+    val dynOwner = makeDynamicOwner()
+    val otherOwner = makeDynamicOwner()
+    otherOwner.activate()
+    val log = new EventLog {}
+    var numActivations = 0
+
+    DynamicSubscription.subscribeFn[String](dynOwner, EventStream.fromValue("event"), { _ =>
+      log.log("on start")
+      if (numActivations == 1) {
+        dynOwner.deactivate()
+        log.log("deactivated")
+        assertInactive(dynOwner)
+      }
+    })
+    DynamicSubscription.unsafe(dynOwner, owner => {
+      numActivations += 1
+      log.log("activate")
+      new Subscription(owner, cleanup = () => {
+        log.log("cleanup")
+        if (numActivations == 1) {
+          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"), { _ =>
+            log.log("on start, from cleanup")
+            assertInactive(dynOwner)
+            dynOwner.activate()
+            assertActive(dynOwner)
+          })
+        }
+      })
+    })
+
+    dynOwner.activate()
+    log.assertEvents(
+      "activate",
+      "on start",
+      "cleanup",
+      "deactivated",
+      "on start, from cleanup",
+      "activate",
+      "on start"
+    )
+    assertActive(dynOwner)
+
+    dynOwner.deactivate()
+    log.assertEvents("cleanup")
+    assertInactive(dynOwner)
+  }
+
+  itInBothRemovalModes("events emitted on start during a top level deactivate() can re-activate the owner") {
+    // No transaction is running here, so those events are sent before `deactivate()` returns.
+    val dynOwner = makeDynamicOwner()
+    val otherOwner = makeDynamicOwner()
+    otherOwner.activate()
+    val log = new EventLog {}
+    var isNested = true
+
+    DynamicSubscription.unsafe(dynOwner, owner => {
+      log.log("activate")
+      new Subscription(owner, cleanup = () => {
+        log.log("cleanup")
+        if (isNested) {
+          isNested = false
+          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"), { _ =>
+            log.log("on start, from cleanup")
+            assertInactive(dynOwner)
+            dynOwner.activate()
+          })
+        }
+      })
+    })
+
+    dynOwner.activate()
+    log.assertEvents("activate")
+
+    dynOwner.deactivate()
+    log.assertEvents("cleanup", "on start, from cleanup", "activate")
+    assertUnhandledErrors()
+    assertActive(dynOwner)
+
+    dynOwner.deactivate()
+    log.assertEvents("cleanup")
+    assertInactive(dynOwner)
+  }
+
+  it("owner is not stuck if activating or deactivating it is interrupted by an error") {
+    // Normally, subscriptions' errors don't interrupt this, only an unsafe callback can.
+    var isThrowing = false
+
+    def throwIfNeeded(): Unit = if (isThrowing) throw new Exception("failed")
+
+    def interrupted(f: => Unit): Unit = {
+      isThrowing = true
+      try assertRethrowsUnhandled("failed")(f) finally isThrowing = false
+    }
+
+    val f = new RepeatedCallsFixture(
+      onActivate = _ => throwIfNeeded(),
+      onPlainCleanup = _ => throwIfNeeded()
+    )
+
+    withClue("activate:") {
+      interrupted(f.dynOwner.activate())
+      f.assertEvents("activate:1", "activate:2")
+      assertActive(f.dynOwner)
+      f.dynOwner.deactivate()
+      f.assertEvents("cleanup:1", "cleanup:plain", "cleanup:plain done")
+      assertInactive(f.dynOwner)
+    }
+
+    withClue("deactivate:") {
+      f.dynOwner.activate()
+      f.assertActivated()
+      interrupted(f.dynOwner.deactivate())
+      f.assertEvents("cleanup:1", "cleanup:2", "cleanup:2 done", "cleanup:3", "cleanup:plain")
+      assertActive(f.dynOwner)
+      f.dynOwner.deactivate()
+      f.assertEvents()
+      assertInactive(f.dynOwner)
+    }
+
+    f.assertStillWorks()
   }
 }

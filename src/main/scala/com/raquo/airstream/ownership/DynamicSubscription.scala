@@ -13,7 +13,8 @@ import com.raquo.airstream.eventbus.WriteBus
   * In contrast, the only thing you can do to a non-dynamic [[Subscription]] is `kill` it,
   * and once that is done, it will remain dead forever.
   *
-  * Note that the dynamic subscription is NOT activated automatically upon creation.
+  * Note that the dynamic subscription is only activated upon creation if its owner is
+  * already active. Otherwise, it's activated when the owner is activated.
   *
   * The subscription created by `activate` must not be killed externally,
   * otherwise an error will be reported to [[AirstreamError.sendUnhandledError]]
@@ -45,7 +46,10 @@ class DynamicSubscription private (
 
   dynamicOwner.addSubscription(this, prepend)
 
-  @inline def isOwnerActive: Boolean = dynamicOwner.isActive
+  /** State of the owner, not of this subscription: while the owner is activating or
+    * deactivating, this subscription might or might not have been reached yet.
+    */
+  @inline def ownerActivationState: DynamicOwner.ActivationState = dynamicOwner.activationState
 
   @inline def isOwnedBy(owner: DynamicOwner): Boolean = owner == dynamicOwner
 

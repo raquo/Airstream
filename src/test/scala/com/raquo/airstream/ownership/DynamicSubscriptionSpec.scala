@@ -34,7 +34,7 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
     def kill(id: String): Unit = subs(id).kill()
 
     def assertOwner(isActive: Boolean, numSubscriptions: Int): Unit = {
-      assert(dynOwner.isActive == isActive)
+      assertActiveOrInactive(dynOwner, isActive = isActive)
       assert(dynOwner.numSubscriptions == numSubscriptions)
     }
   }
@@ -246,25 +246,6 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
 
   // -- Re-activating the owner from a subscription's cleanup --
 
-  it("owner can not be re-activated from a cleanup while it's deactivating") {
-    val f = new Fixture
-    f.addSub("1") {
-      assert(f.dynOwner.isActive)
-      assertThrowsWithMessage(s"Can not activate ${f.dynOwner}: it is already active")(f.dynOwner.activate())
-    }
-    f.addSub("2")(())
-    f.dynOwner.activate()
-    f.assertEvents("activate:1", "activate:2")
-
-    f.dynOwner.deactivate()
-    f.assertEvents("cleanup:1", "cleanup:2")
-    f.assertOwner(isActive = false, numSubscriptions = 2)
-
-    f.dynOwner.activate()
-    f.assertEvents("activate:1", "activate:2")
-    f.assertOwner(isActive = true, numSubscriptions = 2)
-  }
-
   it("subscription that was re-activated inside its own cleanup is not lost") {
     // Contrived: this is only possible if `activate` returns a Subscription that belongs
     // to some other owner. `onDeactivate` must not overwrite the new subscription after
@@ -290,12 +271,12 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
       })
     })
     assert(events == List("activate:1", "cleanup:1", "activate:2"))
-    assert(dynOwner.isActive)
+    assertActive(dynOwner)
     assert(otherOwner._testSubscriptions.size == 1)
 
     dynOwner.deactivate()
     assert(events == List("activate:1", "cleanup:1", "activate:2", "cleanup:2"))
-    assert(!dynOwner.isActive)
+    assertInactive(dynOwner)
     assert(otherOwner._testSubscriptions.isEmpty)
   }
 

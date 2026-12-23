@@ -54,19 +54,24 @@ class TransferableSubscription(
 
   private var _activationState: ActivationState = ActivationState.Inactive
 
-  /** This is different from [[isCurrentOwnerActive]] – an owner reports being active
-    * for the whole time that it's activating or deactivating its subscriptions one by one,
-    * so while it's activating, this subscription might not have been activated yet, and
-    * while it's deactivating, this subscription might have been deactivated already.
+  /** State of this subscription itself, as opposed to [[currentOwnerActivationState]].
     *
-    * See [[ActivationState]] for when exactly it changes.
+    * See [[TransferableSubscription.ActivationState]] for when exactly it changes.
     */
   def activationState: ActivationState = _activationState
 
   def hasOwner: Boolean = maybeSubscription.nonEmpty
 
-  /** #Note: this is different from [[activationState]] - see scaladoc comment there. */
-  def isCurrentOwnerActive: Boolean = maybeSubscription.exists(_.isOwnerActive)
+  /** State of this subscription's current owner, or None if it has no owner.
+    *
+    * This is different from [[activationState]] – an owner activates and deactivates its
+    * subscriptions one by one, so while it's activating, this subscription might be
+    * inactive (not reached yet) or already active, and while it's deactivating, this
+    * subscription might be still active, or already inactive.
+    */
+  def currentOwnerActivationState: Option[DynamicOwner.ActivationState] = {
+    maybeSubscription.map(_.ownerActivationState)
+  }
 
   /** Update the owner of this subscription.
     *
@@ -109,14 +114,14 @@ class TransferableSubscription(
     if (maybeSubscription.exists(_.isOwnedBy(nextOwner))) {
       // Owner is the same – do nothing
     } else {
-      if (nextOwner.isActive) {
+      if (nextOwner.maybeCurrentOwner.isDefined) {
         ensureNotDeactivating()
       }
       ensureNotKilling()
 
       // We check our own activation state rather than the current owner's – see
-      // [[activationState]].
-      isLiveTransferInProgress = nextOwner.isActive && (
+      // [[currentOwnerActivationState]].
+      isLiveTransferInProgress = nextOwner.maybeCurrentOwner.isDefined && (
         activationState == ActivationState.Active || activationState == ActivationState.Activating
       )
 
@@ -130,8 +135,8 @@ class TransferableSubscription(
 
       // Remember that killing a subscription will only call deactivate() if we're not transferring
       // #TODO[Docs] Somehow this snippet below seems to only call subscription.deactivate() when
-      //  moving it from active to inactive owner. I get the "active" part – the `isActive` filter
-      //  is in DynamicOwner.removeSubscriptionNow, but I don't understand (anymore) why we aren't
+      //  moving it from active to inactive owner. I get the "active" part – the `maybeCurrentOwner`
+      //  check is in DynamicOwner.removeSubscriptionNow, but I don't understand (anymore) why we aren't
       //  getting undesirable deactivation here if we're doing a live transfer.
       //  Figure it out and write a more detailed comment eventually.
       maybeSubscription.foreach { subscription =>
@@ -245,7 +250,7 @@ class TransferableSubscription(
 
     maybeSubscription.foreach { subscription =>
       // @Warning[Fragile] Don't rush to add this check, figure out the real issue if we run into problems.
-      //  - if (subscription.isOwnerActive)
+      //  - if (subscription.ownerActivationState != DynamicOwner.ActivationState.Inactive)
       killSubscription(subscription)
     }
 
@@ -255,7 +260,9 @@ class TransferableSubscription(
 
 object TransferableSubscription {
 
-  /** State of the subscription itself, as opposed to that of its owner. */
+  /** State of the subscription itself, as opposed to that of its owner, which is
+    * [[DynamicOwner.ActivationState]].
+    */
   sealed trait ActivationState
 
   object ActivationState {
