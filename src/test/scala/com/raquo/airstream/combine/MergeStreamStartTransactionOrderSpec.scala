@@ -122,9 +122,21 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     // #Batching: 1, 2 for the first pair of streams, as requested in #144, but the other
     // two were the same as now. So, adding `.map` or a second event changed the order.
     val cases = List(
-      (EventStream.fromValue(1), EventStream.fromValue(2), List(2, 1)),
-      (EventStream.fromValue(1).map(identity), EventStream.fromValue(2), List(2, 1)),
-      (EventStream.fromSeq(List(1, 10)), EventStream.fromSeq(List(2, 20)), List(2, 20, 1, 10))
+      (
+        EventStream.fromValue(1),
+        EventStream.fromValue(2),
+        List(2, 1)
+      ),
+      (
+        EventStream.fromValue(1).map(identity),
+        EventStream.fromValue(2),
+        List(2, 1)
+      ),
+      (
+        EventStream.fromSeq(List(1, 10)),
+        EventStream.fromSeq(List(2, 20)),
+        List(2, 20, 1, 10)
+      )
     )
     for (((stream1, stream2, expected), index) <- cases.zipWithIndex) {
       withClue(s"[case $index] ") {

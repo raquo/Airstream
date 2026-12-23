@@ -250,7 +250,11 @@ class JsResilientIteratorSpec extends UnitSpec {
     it(s"${method} - third item removes items ${removalOrder.mkString(", ")}, then mutates the list again") {
 
       /** @param mutate runs when no visited items are left in the list, and the list is (4, 5) */
-      def check(clue: String, expectedVisited: List[Int], expectedList: List[Int])(
+      def check(
+        clue: String,
+        expectedVisited: List[Int],
+        expectedList: List[Int]
+      )(
         mutate: JsResilientIterator[Int] => Unit
       ): Unit = {
         withClue(s"${clue}: ") {

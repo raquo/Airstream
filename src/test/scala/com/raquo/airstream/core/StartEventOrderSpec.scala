@@ -34,7 +34,9 @@ import scala.util.Success
 class StartEventOrderSpec extends UnitSpec with FailOnUnhandledErrors {
 
   /** Run the same code with and without `shared`, expecting the same result. */
-  private def expectSameOrder(expected: Any*)(
+  private def expectSameOrder(
+    expected: Any*
+  )(
     addObservers: (mutable.Buffer[Any], Owner) => Unit
   ): Unit = {
     for (isShared <- List(true, false)) {

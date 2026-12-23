@@ -89,6 +89,7 @@ abstract class OwnershipSpec extends UnitSpec with FailOnUnhandledErrors {
   protected def withImmediateRemoval(isEnabled: Boolean)(f: => Unit): Unit = {
     val original = FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145
     FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145 = isEnabled
-    try f finally FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145 = original
+    try f
+    finally FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145 = original
   }
 }

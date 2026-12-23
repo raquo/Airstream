@@ -1128,9 +1128,9 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
     val nameVar = parentVar.zoom[String](
       _.name,
       distinctOp = _.distinctBy(_.toLowerCase)
-    )(
+    ) {
       (p, name) => p.copy(name = name)
-    )
+    }
 
     parentVar.signal.foreach(parentEffects += _)(owner)
     nameVar.signal.foreach(nameEffects += _)(owner)

@@ -178,12 +178,13 @@ with Named {
   ): Var[B] = {
     new LazyDerivedVar[A, B](
       parent = this,
-      makeSignal = varDisplayName => LazyStrictSignal.mapSignal(
-        parentSignal = signal,
-        project = in,
-        parentDisplayName = varDisplayName,
-        displayNameSuffix = ".signal"
-      ),
+      makeSignal = varDisplayName =>
+        LazyStrictSignal.mapSignal(
+          parentSignal = signal,
+          project = in,
+          parentDisplayName = varDisplayName,
+          displayNameSuffix = ".signal"
+        ),
       updateParent = LazyDerivedVar.standardErrorsF { (currValue, nextZoomedValue) =>
         Some(out(currValue, nextZoomedValue))
       },
@@ -214,12 +215,13 @@ with Named {
   def bimap[B](getThis: A => B)(getParent: B => A): Var[B] = {
     new LazyDerivedVar[A, B](
       parent = this,
-      makeSignal = varDisplayName => LazyStrictSignal.mapSignal(
-        parentSignal = signal,
-        project = getThis,
-        parentDisplayName = varDisplayName,
-        displayNameSuffix = ".signal"
-      ),
+      makeSignal = varDisplayName =>
+        LazyStrictSignal.mapSignal(
+          parentSignal = signal,
+          project = getThis,
+          parentDisplayName = varDisplayName,
+          displayNameSuffix = ".signal"
+        ),
       updateParent = (_, nextZoomedValueTry) => {
         Some(nextZoomedValueTry.map(getParent))
       },
@@ -241,13 +243,14 @@ with Named {
   ): Var[A] = {
     new LazyDerivedVar[A, A](
       parent = this,
-      makeSignal = varDisplayName => LazyStrictSignal.distinctSignal(
-        parentSignal = signal,
-        isSame = isSame,
-        resetOnStop = false,
-        parentDisplayName = varDisplayName,
-        displayNameSuffix = ".signal"
-      ),
+      makeSignal = varDisplayName =>
+        LazyStrictSignal.distinctSignal(
+          parentSignal = signal,
+          isSame = isSame,
+          resetOnStop = false,
+          parentDisplayName = varDisplayName,
+          displayNameSuffix = ".signal"
+        ),
       updateParent = (currValue, nextValue) =>
         if (isSame(currValue, nextValue)) {
           None

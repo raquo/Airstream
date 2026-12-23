@@ -907,7 +907,8 @@ class DynamicOwnerSpec extends OwnershipSpec {
   itInBothRemovalModes("deactivate() while the owner is activating is refused") {
     // The error is thrown inside subscription #2's `activate`
     val f = new RepeatedCallsFixture(onActivate = dynOwner => {
-      try dynOwner.deactivate() finally assertActivating(dynOwner)
+      try dynOwner.deactivate()
+      finally assertActivating(dynOwner)
     })
     f.dynOwner.activate()
     assertUnhandledErrors(f.currentlyActivating)
@@ -974,26 +975,28 @@ class DynamicOwnerSpec extends OwnershipSpec {
     val log = new EventLog {}
     var numActivations = 0
 
-    DynamicSubscription.subscribeFn[String](dynOwner, EventStream.fromValue("event"), { _ =>
-      log.log("on start")
-      if (numActivations == 1) {
-        dynOwner.deactivate()
-        log.log("deactivated")
-        assertInactive(dynOwner)
-      }
-    })
+    DynamicSubscription.subscribeFn[String](dynOwner, EventStream.fromValue("event"),
+      { _ =>
+        log.log("on start")
+        if (numActivations == 1) {
+          dynOwner.deactivate()
+          log.log("deactivated")
+          assertInactive(dynOwner)
+        }
+      })
     DynamicSubscription.unsafe(dynOwner, owner => {
       numActivations += 1
       log.log("activate")
       new Subscription(owner, cleanup = () => {
         log.log("cleanup")
         if (numActivations == 1) {
-          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"), { _ =>
-            log.log("on start, from cleanup")
-            assertInactive(dynOwner)
-            dynOwner.activate()
-            assertActive(dynOwner)
-          })
+          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"),
+            { _ =>
+              log.log("on start, from cleanup")
+              assertInactive(dynOwner)
+              dynOwner.activate()
+              assertActive(dynOwner)
+            })
         }
       })
     })
@@ -1029,11 +1032,12 @@ class DynamicOwnerSpec extends OwnershipSpec {
         log.log("cleanup")
         if (isNested) {
           isNested = false
-          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"), { _ =>
-            log.log("on start, from cleanup")
-            assertInactive(dynOwner)
-            dynOwner.activate()
-          })
+          val _ = DynamicSubscription.subscribeFn[String](otherOwner, EventStream.fromValue("event"),
+            { _ =>
+              log.log("on start, from cleanup")
+              assertInactive(dynOwner)
+              dynOwner.activate()
+            })
         }
       })
     })
@@ -1059,7 +1063,8 @@ class DynamicOwnerSpec extends OwnershipSpec {
 
     def interrupted(f: => Unit): Unit = {
       isThrowing = true
-      try assertRethrowsUnhandled("failed")(f) finally isThrowing = false
+      try assertRethrowsUnhandled("failed")(f)
+      finally isThrowing = false
     }
 
     val f = new RepeatedCallsFixture(

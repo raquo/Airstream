@@ -667,9 +667,9 @@ class DerivedVarSpec extends UnitSpec with BeforeAndAfter {
     val nameVar = parentVar.zoomStrict[String](
       _.name,
       distinctOp = _.distinctBy(name => if (name.isEmpty) throw err else name)
-    )(
+    ) {
       (p, name) => p.copy(name = name)
-    )(owner)
+    }(owner)
 
     nameVar.set("")
 

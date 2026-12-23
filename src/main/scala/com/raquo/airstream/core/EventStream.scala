@@ -532,7 +532,8 @@ with DynamicImportStreamObjectOps // Provides `dynamicImport` method (Scala 3 on
   def throttleToAnimationFrameWithTs[A](project: Double => A, emitOnce: Boolean = false): EventStream[A] = {
     new AnimationFrameStream[Unit, A](
       parent = EventStream.fromValue((), emitOnce),
-      project = (_, ts) => project(ts))
+      project = (_, ts) => project(ts)
+    )
   }
 
   def sequence[A](streams: Seq[EventStream[A]]): EventStream[Seq[A]] = {

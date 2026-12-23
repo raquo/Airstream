@@ -2,7 +2,7 @@ package com.raquo.airstream.eventbus
 
 import com.raquo.airstream.core.{EventStream, InternalObserver, Observer, Transaction}
 import com.raquo.airstream.ownership.{Owner, Subscription}
-import com.raquo.airstream.util.{FeatureFlags, hasDuplicateKeys}
+import com.raquo.airstream.util.{hasDuplicateKeys, FeatureFlags}
 
 import scala.annotation.nowarn
 import scala.util.Try

@@ -2,7 +2,7 @@ package com.raquo.airstream.eventbus
 
 import com.raquo.airstream.common.InternalNextErrorObserver
 import com.raquo.airstream.core.{EventStream, Protected, Transaction, WritableStream}
-import com.raquo.airstream.util.{FeatureFlags, removeAt}
+import com.raquo.airstream.util.{removeAt, FeatureFlags}
 import com.raquo.ew.JsArray
 
 import scala.annotation.nowarn

@@ -15,7 +15,7 @@ trait FailOnUnhandledErrors extends TestSuiteMixin with Assertions { this: TestS
 
   private var unhandledErrors: List[Throwable] = Nil
 
-  abstract override def withFixture(test: NoArgTest): Outcome = {
+  override abstract def withFixture(test: NoArgTest): Outcome = {
     val collectError: Throwable => Unit = err => unhandledErrors = unhandledErrors :+ err
     unhandledErrors = Nil
     AirstreamError.registerUnhandledErrorCallback(collectError)

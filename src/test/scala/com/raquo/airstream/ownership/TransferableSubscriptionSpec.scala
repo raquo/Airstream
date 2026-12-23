@@ -367,11 +367,13 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     sub.setOwner(parentOwner1) // inactive
 
     // Registered after `sub`, so its cleanup runs after `sub` is deactivated
-    DynamicSubscription.unsafe(parentOwner1, owner => new Subscription(owner, cleanup = () => {
-      stateAtTransfer = Some(sub.activationState)
-      ownerStateAtTransfer = sub.currentOwnerActivationState
-      sub.setOwner(parentOwner2)
-    }))
+    DynamicSubscription.unsafe(parentOwner1,
+      owner =>
+        new Subscription(owner, cleanup = () => {
+            stateAtTransfer = Some(sub.activationState)
+            ownerStateAtTransfer = sub.currentOwnerActivationState
+            sub.setOwner(parentOwner2)
+          }))
 
     parentOwner1.activate()
 
@@ -505,11 +507,13 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     var ownerStateAtTransfer: Option[DynamicOwner.ActivationState] = None
 
     // Registered before `sub`, so its cleanup runs before `sub` is deactivated
-    DynamicSubscription.unsafe(parentOwner1, owner => new Subscription(owner, cleanup = () => {
-      stateAtTransfer = Some(sub.activationState)
-      ownerStateAtTransfer = sub.currentOwnerActivationState
-      sub.setOwner(parentOwner2)
-    }))
+    DynamicSubscription.unsafe(parentOwner1,
+      owner =>
+        new Subscription(owner, cleanup = () => {
+            stateAtTransfer = Some(sub.activationState)
+            ownerStateAtTransfer = sub.currentOwnerActivationState
+            sub.setOwner(parentOwner2)
+          }))
 
     sub.setOwner(parentOwner1) // inactive
 
