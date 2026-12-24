@@ -186,7 +186,8 @@ with DynamicImportStreamOps[A] // dynamicImport (Scala 3 only)
   /** Drop (skip) events from this stream as long as they pass the test (as soon as they stop passing, stop dropping)
     * Note: errors are NOT dropped.
     *
-    * @param passes       Note: MUST NOT THROW!
+    * @param passes       If it throws, the resulting stream emits the error
+    *                     instead of the event, and keeps dropping.
     * @param resetOnStop  Forget everything and start dropping again if the stream stops
     */
   def dropWhile(passes: A => Boolean, resetOnStop: Boolean = false): EventStream[A] = {
@@ -201,7 +202,8 @@ with DynamicImportStreamOps[A] // dynamicImport (Scala 3 only)
   /** Drop (skip) events from this stream as long as they do NOT pass the test (as soon as they start passing, stop dropping)
     * Note: errors are NOT dropped.
     *
-    * @param passes       Note: MUST NOT THROW!
+    * @param passes       If it throws, the resulting stream emits the error
+    *                     instead of the event, and keeps dropping.
     * @param resetOnStop  Forget everything and start dropping again if the stream stops
     */
   def dropUntil(passes: A => Boolean, resetOnStop: Boolean = false): EventStream[A] = {
@@ -238,8 +240,9 @@ with DynamicImportStreamOps[A] // dynamicImport (Scala 3 only)
 
   /** Imitate parent stream as long as events pass the test; stop emitting after that.
     *
-    * @param passes       Note: MUST NOT THROW!
-    * @param resetOnStop  Forget everything and start dropping again if the stream stops
+    * @param passes       If it throws, the resulting stream emits the error
+    *                     instead of the event, and keeps taking.
+    * @param resetOnStop  Forget everything and start taking again if the stream stops
     */
   def takeWhile(passes: A => Boolean, resetOnStop: Boolean = false): EventStream[A] = {
     new TakeStream[A](
@@ -250,10 +253,11 @@ with DynamicImportStreamOps[A] // dynamicImport (Scala 3 only)
     )
   }
 
-  /** Imitate parent stream as long as events to NOT pass the test; stop emitting after that.
+  /** Imitate parent stream as long as events do NOT pass the test; stop emitting after that.
     *
-    * @param passes       Note: MUST NOT THROW!
-    * @param resetOnStop  Forget everything and start dropping again if the stream stops
+    * @param passes       If it throws, the resulting stream emits the error
+    *                     instead of the event, and keeps taking.
+    * @param resetOnStop  Forget everything and start taking again if the stream stops
     */
   def takeUntil(passes: A => Boolean, resetOnStop: Boolean = false): EventStream[A] = {
     new TakeStream[A](

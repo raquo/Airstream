@@ -47,15 +47,14 @@ with SingleParentSignal[I, O] {
       parent.tryNow()
     }
     if (peekWhetherParentHasUpdated().contains(true)) {
-      val nextValue = currentValueFromParent()
       updateCurrentValueFromParent(
-        nextValue,
+        currentValueFromParent(),
         Protected.lastUpdateId(parent)
       )
-      nextValue
-    } else {
-      super.tryNow()
     }
+    // #Note: this can be different from the value that we passed to
+    //  `updateCurrentValueFromParent`, see its override in `DistinctSignal`.
+    super.tryNow()
   }
 }
 

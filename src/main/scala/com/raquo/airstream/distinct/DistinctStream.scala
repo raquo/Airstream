@@ -4,9 +4,15 @@ import com.raquo.airstream.common.{InternalTryObserver, SingleParentStream}
 import com.raquo.airstream.core.{EventStream, Protected, Transaction}
 
 import scala.scalajs.js
-import scala.util.Try
+import scala.util.{Failure, Try}
 
-/** Emits only values that are distinct from the last emitted value, according to isSame function */
+/** Emits only values that are distinct from the last emitted value, according to isSame function
+  *
+  * If `isSame` throws, this stream emits that error instead of the next value. The value
+  * after that is always emitted, without calling `isSame`.
+  *
+  * @param isSame Note: guarded against exceptions
+  */
 class DistinctStream[A](
   override protected val parent: EventStream[A],
   isSame: (Try[A], Try[A]) => Boolean,
@@ -15,13 +21,28 @@ class DistinctStream[A](
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
+  /** If this is empty, the next value is always distinct.
+    * Note: we may clear this out as needed (see below),
+    * so we can't use it as a "hasEmittedEvents" flag.
+    */
   private var maybeLastSeenValue: js.UndefOr[Try[A]] = js.undefined
 
   override protected def onTry(nextValue: Try[A], transaction: Transaction): Unit = {
-    val isDistinct = maybeLastSeenValue.map(!isSame(_, nextValue)).getOrElse(true)
-    maybeLastSeenValue = nextValue
+    var nextTry = nextValue
+    val isDistinct = try {
+      val isDistinct = maybeLastSeenValue.forall(!isSame(_, nextValue))
+      maybeLastSeenValue = nextValue
+      isDistinct
+    } catch {
+      case err: Throwable =>
+        // Don't compare the next value to anything, otherwise `isSame` could
+        // keep throwing on every event, and this stream would get stuck.
+        maybeLastSeenValue = js.undefined
+        nextTry = Failure(err)
+        true
+    }
     if (isDistinct) {
-      fireTry(nextValue, transaction)
+      fireTry(nextTry, transaction)
     }
   }
 

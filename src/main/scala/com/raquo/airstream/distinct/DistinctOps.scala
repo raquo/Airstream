@@ -6,7 +6,22 @@ import com.raquo.airstream.state.{StrictSignal, Var}
 
 import scala.util.{Failure, Success, Try}
 
-/** Operators that implement skipping of consecutive non-distinct events. */
+/** Operators that implement skipping of consecutive non-distinct events.
+  *
+  * Conceptually, `distinct*` operators are filters, like `filter` on streams. If a value
+  * does not pass the filter, the resulting stream, signal or Var never uses it. For example,
+  * `now()` on a distinct signal or Var returns the last value that passed the filter, even if
+  * the parent has a newer value. `update` on a distinct Var starts from that value too, so it
+  * can overwrite the parent's changes that the distinct Var has skipped.
+  *
+  * Without observers, strict signals and Vars only check the parent's current value when you
+  * read them, so they don't know about any values that the parent had between the reads.
+  *
+  * All callbacks are guarded against exceptions: if a callback throws, the resulting
+  * observable emits that error instead of the event that was being checked. The parent's
+  * next event is always considered distinct from that error, so it's emitted without calling
+  * the callback. After that, events are compared as usual.
+  */
 trait DistinctOps[+Self, +A] {
 
   /** Distinct events (but keep all errors) by == (equals) comparison */
