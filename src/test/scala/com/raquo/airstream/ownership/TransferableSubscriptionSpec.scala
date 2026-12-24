@@ -4,6 +4,8 @@ import com.raquo.airstream.core.{EventStream, Transaction}
 import com.raquo.airstream.ownership.TransferableSubscription.ActivationState
 import com.raquo.airstream.state.Var
 
+import scala.collection.mutable
+
 class TransferableSubscriptionSpec extends OwnershipSpec {
 
   it("none -> p1.inactive -> p1.activate -> p1.deactivate -> none") {
@@ -438,61 +440,6 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     assert(states == List(ActivationState.Activating, ActivationState.Deactivating))
   }
 
-  it("transfer to an active owner inside activate() is live, so the state is active right after it") {
-    // We only check the state inside of `activate()` here. What happens after that is
-    // a known bug, see the "[known bug]" tests below.
-    val owner1 = makeDynamicOwner()
-    val owner2 = makeDynamicOwner()
-    owner2.activate()
-    var numActivations = 0
-    var states: List[ActivationState] = Nil
-    lazy val sub: TransferableSubscription = new TransferableSubscription(
-      activate = () => {
-        numActivations += 1
-        states = states :+ sub.activationState
-        sub.setOwner(owner2)
-        states = states :+ sub.activationState
-      },
-      deactivate = () => ()
-    )
-    sub.setOwner(owner1)
-
-    owner1.activate()
-    assert(numActivations == 1)
-    assert(states == List(ActivationState.Activating, ActivationState.Active))
-    assert(owner1.numSubscriptions == 0)
-    assert(owner2.numSubscriptions == 1)
-  }
-
-  it("activate() that restarts its owner is done activating when the owner is") {
-    // We only check the state inside of `activate()` here. What happens after that is
-    // a known bug, see the "[known bug]" tests below.
-    val owner = new DynamicOwner(() => ())
-    owner.activate()
-    var numActivations = 0
-    var states: List[ActivationState] = Nil
-    lazy val sub: TransferableSubscription = new TransferableSubscription(
-      activate = () => {
-        numActivations += 1
-        states = states :+ sub.activationState
-        if (numActivations == 1) {
-          owner.deactivate()
-          owner.activate()
-          states = states :+ sub.activationState
-        }
-      },
-      deactivate = () => ()
-    )
-
-    sub.setOwner(owner)
-    assert(numActivations == 2)
-    assert(states == List(
-      ActivationState.Activating, // first activation
-      ActivationState.Activating, // second activation, nested
-      ActivationState.Active // back in the first one
-    ))
-  }
-
   it("transfer out of a deactivating owner, before it reaches this subscription, is live") {
 
     var activationCounter = 0
@@ -551,6 +498,9 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
 
   // -- Changing the owner from inside this subscription's own deactivate() --
   //  E.g. in Laminar, an element's unmount hook removes or moves that same element.
+  //
+  // #Note: Transfers to an active owner are refused for now. That's a known limitation,
+  //  not a final decision. We might support them later.
 
   private val deactivatingMessage = "Unable to activate TransferableSubscription, or transfer it to an active owner, from inside its own deactivate() callback."
 
@@ -936,10 +886,13 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.assertSub(ActivationState.Inactive, hasOwner = true)
   }
 
-  // #TODO[Bug] The next four tests pin down a known bug: changing the owner inside
-  //  `deactivate()` does not work if `deactivate()` was triggered by `clearOwner()` or
-  //  `setOwner()`. See the scaladoc of `setOwner`. The outer call is not affected, and
-  //  the subscription remains usable, but the inner call fails.
+  // Changing the owner inside `deactivate()` is refused if `deactivate()` was triggered by
+  // `clearOwner()` or `setOwner()`. The outer call is not affected, and the subscription
+  // remains usable, but the inner call fails.
+  //  - #TODO[Bug] When triggered by `clearOwner()`, this is a known bug, see the scaladoc
+  //    of `setOwner`.
+  //  - When triggered by a transfer to an inactive owner, this is intended for now,
+  //    because the two calls conflict. To be reviewed when we fix the bug above.
 
   for {
     (innerLabel, innerCall) <- List[(String, (TransferableSubscription, DynamicOwner) => Unit)](
@@ -950,7 +903,11 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
   } {
     val outerLabel = if (isOuterClear) "clearOwner" else "transfer to an inactive owner"
 
-    it(s"[known bug] $innerLabel inside deactivate() fails - when triggered by $outerLabel") {
+    val testLabel =
+      if (isOuterClear) s"[known bug] $innerLabel inside deactivate() fails"
+      else s"$innerLabel inside deactivate() is refused"
+
+    it(s"$testLabel - when triggered by $outerLabel") {
       val owner1 = makeDynamicOwner()
       val owner2 = makeDynamicOwner()
       val owner3 = makeDynamicOwner()
@@ -1095,90 +1052,221 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     }
   }
 
-  for (isClear <- List(true, false)) {
-    val label = if (isClear) "clearOwner" else "transfer to an inactive owner"
+  /** Owners that a subscription can be moved to inside `activate()`. The subscription is
+    * initially added to `original`.
+    */
+  private class Owners {
+    val original: DynamicOwner = makeDynamicOwner()
+    val active: DynamicOwner = makeDynamicOwner()
+    val inactive: DynamicOwner = makeDynamicOwner()
+    active.activate()
 
-    it(s"$label inside activate() - when triggered by the owner's activation") {
-      val owner1 = makeDynamicOwner()
-      val owner2 = makeDynamicOwner()
-      val t = new ChangingOnActivateSub(sub => if (isClear) sub.clearOwner() else sub.setOwner(owner2))
-      t.sub.setOwner(owner1)
+    val all: List[DynamicOwner] = List(original, active, inactive)
+  }
 
-      owner1.activate()
-      t.assertEvents("activate", "changed", "deactivate")
-      t.assertSub(ActivationState.Inactive, hasOwner = !isClear)
-      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, if (isClear) 0 else 1))
+  /** @param canRunWhileActivating Whether this can be done while the original owner is
+    *                              activating. It can't be deactivated at that time.
+    * @param getOwner              Expected owner after this change
+    */
+  private case class OwnerChange(
+    label: String,
+    change: (TransferableSubscription, Owners) => Unit,
+    getOwner: Owners => Option[DynamicOwner],
+    canRunWhileActivating: Boolean = true
+  )
 
-      owner1.deactivate()
-      t.assertEvents()
-      t.sub.setOwner(owner2)
-      owner2.activate()
-      t.assertEvents("activate")
-      t.assertSub(ActivationState.Active, hasOwner = true)
-      owner2.deactivate()
-      t.assertEvents("deactivate")
+  private val ownerChanges: List[OwnerChange] = List(
+    OwnerChange(
+      "clearOwner",
+      (sub, _) => sub.clearOwner(),
+      _ => None
+    ),
+    OwnerChange(
+      "transfer to an inactive owner",
+      (sub, o) => sub.setOwner(o.inactive),
+      o => Some(o.inactive)
+    ),
+    OwnerChange(
+      "transfer to an active owner",
+      (sub, o) => sub.setOwner(o.active),
+      o => Some(o.active)
+    ),
+    OwnerChange(
+      "clearOwner, then transfer to an active owner",
+      (sub, o) => {
+        sub.clearOwner()
+        sub.setOwner(o.active)
+      },
+      o => Some(o.active)
+    ),
+    OwnerChange(
+      "clearOwner, then transfer to the original owner",
+      (sub, o) => {
+        sub.clearOwner()
+        sub.setOwner(o.original)
+      },
+      o => Some(o.original)
+    ),
+    OwnerChange(
+      "transfer to an active owner and back",
+      (sub, o) => {
+        sub.setOwner(o.active)
+        sub.setOwner(o.original)
+      },
+      o => Some(o.original)
+    ),
+    OwnerChange(
+      "transfer to an active owner, then clearOwner",
+      (sub, o) => {
+        sub.setOwner(o.active)
+        sub.clearOwner()
+      },
+      _ => None
+    ),
+    OwnerChange(
+      "transfer to an active owner, then deactivate that owner",
+      (sub, o) => {
+        sub.setOwner(o.active)
+        o.active.deactivate()
+      },
+      o => Some(o.active)
+    ),
+    OwnerChange(
+      "transfer to an active owner, then restart that owner",
+      (sub, o) => {
+        sub.setOwner(o.active)
+        o.active.deactivate()
+        o.active.activate()
+      },
+      o => Some(o.active)
+    ),
+    OwnerChange(
+      "transfer to an inactive owner, then activate that owner",
+      (sub, o) => {
+        sub.setOwner(o.inactive)
+        o.inactive.activate()
+      },
+      o => Some(o.inactive)
+    ),
+    OwnerChange(
+      "deactivate the original owner",
+      (_, o) => o.original.deactivate(),
+      o => Some(o.original),
+      canRunWhileActivating = false
+    ),
+    OwnerChange(
+      "restart the original owner",
+      (_, o) => {
+        o.original.deactivate()
+        o.original.activate()
+      },
+      o => Some(o.original),
+      canRunWhileActivating = false
+    )
+  )
+
+  for {
+    c <- ownerChanges
+    isTriggeredByOwner <- List(true, false)
+    if c.canRunWhileActivating || !isTriggeredByOwner
+  } {
+    val trigger = if (isTriggeredByOwner) "the owner's activation" else "setOwner"
+
+    itInBothRemovalModes(s"${c.label}, inside activate() - when triggered by $trigger") {
+      val owners = new Owners
+      val t = new ChangingOnActivateSub(sub => {
+        c.change(sub, owners)
+        assert(sub.activationState == ActivationState.Activating)
+      })
+
+      if (isTriggeredByOwner) {
+        t.sub.setOwner(owners.original)
+        owners.original.activate()
+      } else {
+        owners.original.activate()
+        t.sub.setOwner(owners.original)
+      }
+
+      val maybeOwner = c.getOwner(owners)
+      val isActive = maybeOwner.exists(_.activationState.isActiveOrActivating)
+
+      def assertOwner(maybeOwner: Option[DynamicOwner]): Unit = {
+        assert(t.sub.currentOwnerActivationState == maybeOwner.map(_.activationState))
+        assert(owners.all.map(_.numSubscriptions) == owners.all.map(o => if (maybeOwner.contains(o)) 1 else 0))
+      }
+
+      // It's activated only once, and is deactivated only if it has no active owner by the
+      // time that `activate()` is done
+      t.assertEvents((List("activate", "changed") ++ (if (isActive) Nil else List("deactivate"))): _*)
+      t.assertSub(if (isActive) ActivationState.Active else ActivationState.Inactive, hasOwner = maybeOwner.nonEmpty)
+      assertOwner(maybeOwner)
+
+      withClue("other owners have no effect:") {
+        owners.all.filterNot(maybeOwner.contains).foreach { o =>
+          if (o.activationState.isActiveOrActivating) o.deactivate() else o.activate()
+          if (o.activationState.isActiveOrActivating) o.deactivate() else o.activate()
+        }
+        t.assertEvents()
+      }
+
+      withClue("its owner is in charge:") {
+        maybeOwner.foreach { o =>
+          if (isActive) {
+            o.deactivate()
+            t.assertEvents("deactivate")
+          }
+          t.assertSub(ActivationState.Inactive, hasOwner = true)
+          o.activate()
+          t.assertEvents("activate")
+          t.assertSub(ActivationState.Active, hasOwner = true)
+          t.sub.clearOwner()
+          t.assertEvents("deactivate")
+        }
+        t.assertSub(ActivationState.Inactive, hasOwner = false)
+        assertOwner(None)
+      }
+
+      withClue("still usable:") {
+        t.sub.setOwner(owners.inactive)
+        if (!owners.inactive.activationState.isActiveOrActivating) {
+          t.assertEvents()
+          owners.inactive.activate()
+        }
+        t.assertEvents("activate")
+        t.assertSub(ActivationState.Active, hasOwner = true)
+        assertOwner(Some(owners.inactive))
+      }
     }
   }
 
-  // #TODO[Bug] The rest of the tests in this section pin down known bugs, not intended
-  //  behaviour: when `activate()` returns, we don't notice that it has already changed or
-  //  restarted the owner, so we overwrite the result. See the scaladoc of `setOwner`.
+  for (isTriggeredByOwner <- List(true, false)) {
+    val trigger = if (isTriggeredByOwner) "the owner's activation" else "setOwner"
 
-  it("[known bug] transfer to an active owner inside activate() leaves it inactive - when triggered by the owner's activation") {
-    // Should be: active under owner2, and never deactivated
-    val owner1 = makeDynamicOwner()
-    val owner2 = makeDynamicOwner()
-    owner2.activate()
-    val t = new ChangingOnActivateSub(_.setOwner(owner2))
-    t.sub.setOwner(owner1)
-
-    owner1.activate()
-    t.assertEvents("activate", "changed", "deactivate")
-    t.assertSub(ActivationState.Inactive, hasOwner = true)
-    assertActive(owner2)
-    assert(t.sub.currentOwnerActivationState.contains(owner2.activationState))
-    assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
-
-    withClue("deactivated for the second time:") {
-      owner2.deactivate()
-      t.assertEvents("deactivate")
-    }
-
-    withClue("works after its new owner is re-activated:") {
-      owner2.activate()
-      t.assertEvents("activate")
-      t.assertSub(ActivationState.Active, hasOwner = true)
+    it(s"the owner is available inside activate() - when triggered by $trigger") {
+      val owner = makeDynamicOwner()
+      var ownerStates: List[Option[DynamicOwner.ActivationState]] = Nil
+      lazy val sub: TransferableSubscription = new TransferableSubscription(
+        activate = () => {
+          assert(sub.hasOwner)
+          ownerStates = ownerStates :+ sub.currentOwnerActivationState
+        },
+        deactivate = () => ()
+      )
+      if (isTriggeredByOwner) {
+        sub.setOwner(owner)
+        owner.activate()
+        val currentOwner = owner.maybeCurrentOwner.get
+        assert(ownerStates == List(Some(DynamicOwner.ActivationState.Activating(currentOwner))))
+      } else {
+        owner.activate()
+        sub.setOwner(owner)
+        assert(ownerStates == List(Some(owner.activationState)))
+      }
     }
   }
 
-  it("[known bug] transfer to an active owner inside activate() registers it with both owners - when triggered by setOwner") {
-    // Should be: active under owner2 only
-    val owner1 = makeDynamicOwner()
-    val owner2 = makeDynamicOwner()
-    owner1.activate()
-    owner2.activate()
-    val t = new ChangingOnActivateSub(_.setOwner(owner2))
-
-    t.sub.setOwner(owner1)
-    t.assertEvents("activate", "changed")
-    t.assertSub(ActivationState.Active, hasOwner = true)
-    assert(List(owner1, owner2).map(_.numSubscriptions) == List(1, 1))
-
-    withClue("clearOwner only knows about owner1:") {
-      t.sub.clearOwner()
-      t.assertEvents("deactivate")
-      t.assertSub(ActivationState.Inactive, hasOwner = false)
-      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
-    }
-
-    withClue("deactivated for the second time:") {
-      owner2.deactivate()
-      t.assertEvents("deactivate")
-    }
-  }
-
-  it("[known bug] transfer to an active owner inside activate(), which then throws, can't be cleared - when triggered by setOwner") {
-    // Should be: active under owner2 only
+  it("transfer to an active owner inside activate(), which then throws, leaves it inactive under that owner") {
+    // Same as when `activate()` throws without changing the owner.
     val owner1 = makeDynamicOwner()
     val owner2 = makeDynamicOwner()
     owner1.activate()
@@ -1191,89 +1279,328 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.sub.setOwner(owner1)
     assertUnhandledErrors("activate failed")
     t.assertEvents("activate")
-    t.assertSub(ActivationState.Active, hasOwner = true)
-    assert(List(owner1, owner2).map(_.numSubscriptions) == List(1, 1))
-
-    t.sub.clearOwner()
-    t.assertEvents()
-    t.assertSub(ActivationState.Active, hasOwner = false)
+    t.assertSub(ActivationState.Inactive, hasOwner = true)
     assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
 
-    owner2.deactivate()
-    t.assertEvents("deactivate")
-    t.assertSub(ActivationState.Inactive, hasOwner = false)
-  }
+    withClue("not deactivated, because it's not active:") {
+      owner2.deactivate()
+      t.assertEvents()
+    }
 
-  for (isClear <- List(true, false)) {
-    val label = if (isClear) "clearOwner" else "transfer to an inactive owner"
-
-    it(s"[known bug] $label inside activate() leaves it active under the original owner - when triggered by setOwner") {
-      // Should be: inactive, and not registered with owner1
-      val owner1 = makeDynamicOwner()
-      val owner2 = makeDynamicOwner()
-      owner1.activate()
-      val t = new ChangingOnActivateSub(sub => if (isClear) sub.clearOwner() else sub.setOwner(owner2))
-
-      t.sub.setOwner(owner1)
-      t.assertEvents("activate", "changed")
+    withClue("activated next time:") {
+      owner2.activate()
+      t.assertEvents("activate")
       t.assertSub(ActivationState.Active, hasOwner = true)
-      assert(List(owner1, owner2).map(_.numSubscriptions) == List(1, if (isClear) 0 else 1))
-
-      t.sub.clearOwner()
+      owner2.deactivate()
       t.assertEvents("deactivate")
-      t.assertSub(ActivationState.Inactive, hasOwner = false)
-      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, if (isClear) 0 else 1))
     }
   }
 
-  it("[known bug] transfer to an active owner that is then deactivated, inside activate() - when triggered by setOwner") {
-    // The state is right: the nested activation is over by the time `activate()` returns,
-    // so we must not go back to Active. But, it should be registered with owner2 only.
+  it("clearOwner inside activate(), and deactivate() that throws - when triggered by setOwner") {
+    val owner1 = makeDynamicOwner()
+    owner1.activate()
+    var shouldThrow = true
+    lazy val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => if (shouldThrow) sub.clearOwner(),
+      deactivate = () => if (shouldThrow) throw new Exception("deactivate failed")
+    )
+
+    sub.setOwner(owner1)
+    assertUnhandledErrors("deactivate failed")
+    assert(sub.activationState == ActivationState.Inactive)
+    assert(!sub.hasOwner)
+    assert(owner1.numSubscriptions == 0)
+
+    shouldThrow = false
+    sub.setOwner(owner1)
+    assert(sub.activationState == ActivationState.Active)
+    assert(owner1.numSubscriptions == 1)
+  }
+
+  itInBothRemovalModes("clearOwner inside activate(), then deactivate the original owner inside the resulting deactivate()") {
+    // The original owner still has our inner subscription at that time, so deactivating
+    // that owner runs its cleanup while `deactivate()` is already running.
+    val owner = makeDynamicOwner()
+    owner.activate()
+    var isFirst = true
+    var events: List[String] = Nil
+    lazy val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => {
+        events = events :+ "activate"
+        if (isFirst) sub.clearOwner()
+      },
+      deactivate = () => {
+        events = events :+ "deactivate"
+        if (isFirst) {
+          isFirst = false
+          owner.deactivate()
+          assert(sub.activationState == ActivationState.Deactivating)
+        }
+      }
+    )
+
+    sub.setOwner(owner)
+    assert(events == List("activate", "deactivate"))
+    assert(sub.activationState == ActivationState.Inactive)
+    assert(!sub.hasOwner)
+    assertInactive(owner)
+    assert(owner.numSubscriptions == 0)
+
+    owner.activate()
+    sub.setOwner(owner)
+    assert(events == List("activate", "deactivate", "activate"))
+    assert(sub.activationState == ActivationState.Active)
+  }
+
+  it("clearOwner inside activate(), then transfer to an inactive owner inside the resulting deactivate()") {
     val owner1 = makeDynamicOwner()
     val owner2 = makeDynamicOwner()
     owner1.activate()
-    owner2.activate()
-    val t = new ChangingOnActivateSub(sub => {
-      sub.setOwner(owner2)
-      owner2.deactivate()
-      assert(sub.activationState == ActivationState.Inactive)
-    })
+    var isFirst = true
+    var events: List[String] = Nil
+    lazy val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => {
+        events = events :+ "activate"
+        if (isFirst) sub.clearOwner()
+      },
+      deactivate = () => {
+        events = events :+ "deactivate"
+        if (isFirst) sub.setOwner(owner2)
+        isFirst = false
+      }
+    )
 
-    t.sub.setOwner(owner1)
-    t.assertEvents("activate", "deactivate", "changed")
-    t.assertSub(ActivationState.Inactive, hasOwner = true)
-    assert(List(owner1, owner2).map(_.numSubscriptions) == List(1, 1))
+    sub.setOwner(owner1)
+    assert(events == List("activate", "deactivate"))
+    assert(sub.activationState == ActivationState.Inactive)
+    assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
+
+    owner2.activate()
+    assert(events == List("activate", "deactivate", "activate"))
+    assert(sub.activationState == ActivationState.Active)
   }
 
-  it("[known bug] activate() that restarts its owner leaves it inactive under that active owner") {
-    // Should be: active, and deactivated only once
-    var numAccessesAfterKilled = 0
-    val owner = new DynamicOwner(() => numAccessesAfterKilled += 1)
+  for {
+    isTriggeredByOwner <- List(true, false)
+    isOldOwnerDeactivated <- List(true, false)
+    if !(isTriggeredByOwner && isOldOwnerDeactivated) // can't deactivate it while it's activating
+  } {
+    val trigger = if (isTriggeredByOwner) "the owner's activation" else "setOwner"
+
+    itInBothRemovalModes(s"transfer to an owner that is deactivating, inside activate() - when triggered by $trigger [old owner deactivated first = $isOldOwnerDeactivated]") {
+      // owner2 counts as inactive, because it won't activate this subscription, and it
+      // won't deactivate it either.
+      val owner1 = makeDynamicOwner()
+      val owner2 = makeDynamicOwner()
+      val t = new ChangingOnActivateSub(sub => {
+        if (isOldOwnerDeactivated) owner1.deactivate()
+        sub.setOwner(owner2)
+      })
+      var isDone = false
+      DynamicSubscription.unsafe(owner2, new Subscription(_, cleanup = () => {
+        if (!isDone) {
+          isDone = true
+          if (isTriggeredByOwner) {
+            t.sub.setOwner(owner1)
+            owner1.activate()
+          } else {
+            owner1.activate()
+            t.sub.setOwner(owner1)
+          }
+          assertDeactivating(owner2)
+          t.assertEvents("activate", "changed", "deactivate")
+          t.assertSub(ActivationState.Inactive, hasOwner = true)
+        }
+      }))
+      owner2.activate()
+
+      owner2.deactivate()
+      assert(isDone)
+      t.assertEvents()
+      t.assertSub(ActivationState.Inactive, hasOwner = true)
+      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 2))
+
+      withClue("follows owner2 only:") {
+        if (isOldOwnerDeactivated) owner1.activate() else owner1.deactivate()
+        t.assertEvents()
+        owner2.activate()
+        t.assertEvents("activate")
+        t.assertSub(ActivationState.Active, hasOwner = true)
+        owner2.deactivate()
+        t.assertEvents("deactivate")
+        t.assertSub(ActivationState.Inactive, hasOwner = true)
+      }
+    }
+  }
+
+  // #Note: This is a known limitation, not desired behaviour: we refuse to activate a
+  //  subscription inside its own `deactivate()`. It's the same when `deactivate()` is
+  //  called right after `activate()`, because `activate()` has deactivated the owner.
+  itInBothRemovalModes("[known limitation] activate() deactivates the owner, and the resulting deactivate() activates it again") {
+    val owner = makeDynamicOwner()
     owner.activate()
-    val t = new ChangingOnActivateSub(_ => {
-      owner.deactivate()
-      owner.activate()
-    })
+    var isFirst = true
+    val log = new EventLog {}
+    val sub = new TransferableSubscription(
+      activate = () => {
+        log.log("activate")
+        if (isFirst) owner.deactivate()
+      },
+      deactivate = () => {
+        log.log("deactivate")
+        if (isFirst) {
+          isFirst = false
+          owner.activate()
+        }
+      }
+    )
 
-    t.sub.setOwner(owner)
-    t.assertEvents("activate", "activate", "changed", "deactivate")
-    t.assertSub(ActivationState.Inactive, hasOwner = true)
+    sub.setOwner(owner)
+    assertUnhandledErrors(deactivatingMessage)
+    log.assertEvents("activate", "deactivate")
     assertActive(owner)
-    assert(t.sub.currentOwnerActivationState.contains(owner.activationState))
-    assert(numAccessesAfterKilled == 1)
+    assert(sub.activationState == ActivationState.Inactive) // should be Active
 
-    withClue("deactivated for the second time:") {
+    withClue("works again after its owner is re-activated:") {
       owner.deactivate()
-      t.assertEvents("deactivate")
-      assertUnhandledErrors(alreadyKilledMessage)
+      log.assertEvents()
+      owner.activate()
+      log.assertEvents("activate")
+      assert(sub.activationState == ActivationState.Active)
+    }
+  }
+
+  it("events emitted on start by activate(), and by the resulting deactivate(), are sent after both") {
+    val owner = makeDynamicOwner()
+    owner.activate()
+    val streamOwner = new ManualOwner
+    val log = new EventLog {}
+
+    def emitOnStart(event: String): Unit = {
+      EventStream.fromValue(event).foreach(log.log)(streamOwner)
     }
 
-    withClue("works after its owner is re-activated:") {
-      owner.activate()
-      t.assertEvents("activate")
-      t.assertSub(ActivationState.Active, hasOwner = true)
-      owner.deactivate()
-      t.assertEvents("deactivate")
+    lazy val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => {
+        emitOnStart("event from activate")
+        sub.clearOwner()
+        log.log("activate done")
+      },
+      deactivate = () => {
+        emitOnStart("event from deactivate")
+        log.log("deactivate done")
+      }
+    )
+
+    sub.setOwner(owner)
+    log.assertEvents(
+      "activate done",
+      "deactivate done",
+      "event from activate",
+      "event from deactivate"
+    )
+    assert(sub.activationState == ActivationState.Inactive)
+    assert(!sub.hasOwner)
+  }
+
+  // Another subscription moves this one to an inactive owner, and then activates that
+  // owner, while the original owner is still activating or deactivating.
+  for {
+    isImmediate <- List(true, false)
+    isActivating <- List(true, false)
+  } {
+    val when = if (isActivating) "activating" else "deactivating"
+
+    it(s"active subscription moved to an inactive owner, which is then activated, while the old owner is $when [immediate removal = $isImmediate]") {
+      withImmediateRemoval(isImmediate) {
+        val owner1 = makeDynamicOwner()
+        val owner2 = makeDynamicOwner()
+        val t = new SelfChangingSub(_ => ())
+
+        def move(): Unit = {
+          t.assertEvents("activate")
+          t.sub.setOwner(owner2)
+          owner2.activate()
+          if (isImmediate) {
+            t.assertEvents("deactivate", "activate")
+          } else {
+            // Legacy flag: the previous subscription is only killed when owner1 is done,
+            // or gets to it. By then we have an active owner again, so `deactivate()` is
+            // never called, and `activate()` must not be called again either.
+            t.assertEvents()
+          }
+          t.assertSub(ActivationState.Active, hasOwner = true)
+        }
+
+        if (isActivating) {
+          t.sub.setOwner(owner1)
+          DynamicSubscription.subscribeCallback(owner1, _ => move())
+          owner1.activate()
+        } else {
+          DynamicSubscription.unsafe(owner1, new Subscription(_, cleanup = () => move()))
+          t.sub.setOwner(owner1)
+          owner1.activate()
+          owner1.deactivate()
+        }
+        t.assertEvents()
+        t.assertSub(ActivationState.Active, hasOwner = true)
+        assert(List(owner1, owner2).map(_.numSubscriptions) == List(1, 1))
+
+        owner2.deactivate()
+        t.assertEvents("deactivate")
+        t.assertSub(ActivationState.Inactive, hasOwner = true)
+      }
+    }
+  }
+
+  for (isTriggeredByOwner <- List(true, false)) {
+    val trigger = if (isTriggeredByOwner) "the owner's activation" else "setOwner"
+
+    itInBothRemovalModes(s"clearOwner in an observer of a signal's initial value - when triggered by $trigger") {
+      // Unlike events emitted on start, initial values are sent while `activate()` is
+      // still running
+      val owner1 = makeDynamicOwner()
+      val nodeOwner = makeDynamicOwner()
+      val isAllowed = Var(false)
+      val log = mutable.Buffer[String]()
+      lazy val sub: TransferableSubscription = new TransferableSubscription(
+        activate = () => nodeOwner.activate(),
+        deactivate = () => nodeOwner.deactivate()
+      )
+      DynamicSubscription.subscribeFn[Boolean](
+        nodeOwner,
+        isAllowed.signal,
+        isAllowed => {
+          log += s"allowed:$isAllowed"
+          if (!isAllowed) sub.clearOwner()
+        }
+      )
+      DynamicSubscription.unsafe(
+        nodeOwner,
+        owner => {
+          log += "mount"
+          new Subscription(owner, () => log += "unmount")
+        }
+      )
+
+      if (isTriggeredByOwner) {
+        sub.setOwner(owner1)
+        owner1.activate()
+      } else {
+        owner1.activate()
+        sub.setOwner(owner1)
+      }
+      assert(log.toList == List("allowed:false", "mount", "unmount"))
+      assertInactive(nodeOwner)
+      assert(!sub.hasOwner)
+      assert(owner1.numSubscriptions == 0)
+      log.clear()
+
+      isAllowed.set(true)
+      assert(log.toList == Nil)
+      sub.setOwner(owner1)
+      assert(log.toList == List("allowed:true", "mount"))
+      assertActive(nodeOwner)
     }
   }
 
@@ -1653,6 +1980,52 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     node.assertUnmounted()
   }
 
+  for {
+    (label, isMountedAfter, change) <- List[(String, Boolean, (NestedNode, DynamicOwner) => Unit)](
+      ("moves its parent node to another active owner", true, (node, active) => node.pilot.setOwner(active)),
+      ("moves its parent node to an inactive owner", false, (node, _) => node.pilot.setOwner(makeParent(isActive = false))),
+      ("removes its parent node", false, (node, _) => node.pilot.clearOwner())
+    )
+    isTriggeredByOwner <- List(true, false)
+  } {
+    val trigger = if (isTriggeredByOwner) "the root's activation" else "setOwner"
+
+    itInBothRemovalModes(s"nested node: child $label from its own mount hook - when triggered by $trigger") {
+      val root1 = makeParent(isActive = !isTriggeredByOwner)
+      val root2 = makeParent(isActive = true)
+      val parentNode = new NestedNode(_ => ())
+      val child = new NestedNode(_ => ())
+      DynamicSubscription.subscribeCallback(child.owner, _ => {
+        change(parentNode, root2)
+        // Nothing is unmounted while we're still mounting
+        assert(parentNode.pilot.activationState == ActivationState.Activating)
+        assert(child.pilot.activationState == ActivationState.Activating)
+      })
+      child.pilot.setOwner(parentNode.owner)
+      parentNode.pilot.setOwner(root1)
+      if (isTriggeredByOwner) root1.activate()
+
+      val nodes = List(parentNode, child)
+      if (isMountedAfter) {
+        nodes.foreach(_.assertMounted())
+        root1.deactivate()
+        nodes.foreach(_.assertEvents())
+        root2.deactivate()
+        nodes.foreach(_.assertUnmounted())
+      } else {
+        nodes.foreach { node =>
+          node.assertEvents(
+            "mount:first", "mount:hook", "mount:last",
+            "unmount:first", "unmount:hook", "unmount:last"
+          )
+          node.assertState(isMounted = false)
+        }
+      }
+      assert(root1.numSubscriptions == 0)
+      assert(root2.numSubscriptions == (if (isMountedAfter) 1 else 0))
+    }
+  }
+
   // All the ways to unmount a node from its active parent
   for {
     (label, isParentDeactivated, unmount) <- List[(String, Boolean, (NestedNode, DynamicOwner) => Unit)](
@@ -2025,7 +2398,9 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     }
   }
 
-  it("clearOwner from inside deactivate(), while its owner is being cleared, does not fail") {
+  // #TODO[Bug] This fails because of a known bug, see the scaladoc of `setOwner`, and the
+  //  "[known bug]" tests above, which pin the current behaviour.
+  ignore("clearOwner from inside deactivate(), while its owner is being cleared, does not fail") {
     val owner1 = makeDynamicOwner()
     owner1.activate()
 

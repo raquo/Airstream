@@ -339,6 +339,177 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
     assert(otherOwner._testSubscriptions.isEmpty)
   }
 
+  // -- Deactivating or restarting the owner inside `activate` --
+
+  for {
+    numRestarts <- List(0, 1, 2)
+    isSubCreatedFirst <- List(true, false)
+  } {
+    val whatLabel = if (numRestarts == 0) "deactivates the owner" else s"restarts the owner (x$numRestarts)"
+    val whenLabel = if (isSubCreatedFirst) "after" else "before"
+
+    itInBothRemovalModes(s"activate $whatLabel, $whenLabel creating its inner subscription") {
+      var numAccessesAfterKilled = 0
+      val dynOwner = new DynamicOwner(() => numAccessesAfterKilled += 1)
+      val log = mutable.Buffer[String]()
+      var numActivations = 0
+      dynOwner.activate()
+
+      val sub = DynamicSubscription.unsafe(dynOwner, owner => {
+        numActivations += 1
+        val id = numActivations
+        log += s"activate:$id"
+
+        def createSub(): Subscription = new Subscription(owner, () => log += s"cleanup:$id")
+
+        def changeOwner(): Unit = {
+          if (id == 1) {
+            if (numRestarts == 0) dynOwner.deactivate()
+            (1 to numRestarts).foreach { _ =>
+              dynOwner.deactivate()
+              dynOwner.activate()
+            }
+          }
+        }
+
+        if (isSubCreatedFirst) {
+          val innerSub = createSub()
+          changeOwner()
+          innerSub
+        } else {
+          changeOwner()
+          createSub()
+        }
+      })
+
+      // Every activation that's over is cleaned up exactly once
+      val lastId = numRestarts + 1
+      val numDone = if (numRestarts == 0) 1 else numRestarts
+      assert(log.filter(_.startsWith("activate")).toList == (1 to lastId).map(id => s"activate:$id").toList)
+      assert(log.filter(_.startsWith("cleanup")).sorted.toList == (1 to numDone).map(id => s"cleanup:$id").toList)
+      assert(numAccessesAfterKilled == (if (isSubCreatedFirst) 0 else 1))
+      log.clear()
+
+      if (numRestarts == 0) {
+        assertInactive(dynOwner)
+        dynOwner.activate()
+        assert(log.toList == List("activate:2"))
+        log.clear()
+      }
+      assertActive(dynOwner)
+
+      // The last activation is still active, and can be cleaned up without errors
+      val activeId = numActivations
+      sub.kill()
+      assert(log.toList == List(s"cleanup:$activeId"))
+      assert(dynOwner.numSubscriptions == 0)
+      log.clear()
+      dynOwner.deactivate()
+      assert(log.toList == Nil)
+    }
+  }
+
+  it("activate restarts the owner, then throws - the new activation is not affected") {
+    val f = new Fixture
+    var isFirst = true
+    f.dynOwner.activate()
+    f.addSub("1", onActivate = {
+      if (isFirst) {
+        isFirst = false
+        f.dynOwner.deactivate()
+        f.dynOwner.activate()
+        throw new Exception("activate failed")
+      }
+    })(())
+    assertUnhandledErrors("activate failed")
+    f.assertEvents("activate:1", "activate:1")
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:1")
+    f.assertOwner(isActive = false, numSubscriptions = 1)
+  }
+
+  it("activate restarts the owner, and the new activation throws") {
+    val f = new Fixture
+    var numActivations = 0
+    f.dynOwner.activate()
+    val sub = DynamicSubscription.unsafe(f.dynOwner, owner => {
+      numActivations += 1
+      val id = numActivations
+      f.log(s"activate:$id")
+      if (id == 2) {
+        throw new Exception("activate failed")
+      }
+      val innerSub = new Subscription(owner, () => f.log(s"cleanup:$id"))
+      if (id == 1) {
+        f.dynOwner.deactivate()
+        f.dynOwner.activate()
+      }
+      innerSub
+    })
+    assertUnhandledErrors("activate failed")
+    f.assertEvents("activate:1", "cleanup:1", "activate:2")
+
+    // Nothing is active, so there is nothing to clean up
+    f.dynOwner.deactivate()
+    f.assertEvents()
+
+    f.dynOwner.activate()
+    f.assertEvents("activate:3")
+    sub.kill()
+    f.assertEvents("cleanup:3")
+    f.assertOwner(isActive = true, numSubscriptions = 0)
+  }
+
+  // -- Events emitted on start --
+
+  it("events emitted on start inside activate and cleanup are sent after those are done") {
+    val dynOwner = makeDynamicOwner()
+    dynOwner.activate()
+    val streamOwner = new ManualOwner
+    val log = new EventLog {}
+
+    def emitOnStart(event: String): Unit = {
+      EventStream.fromValue(event).foreach(log.log)(streamOwner)
+    }
+
+    val sub = DynamicSubscription.unsafe(dynOwner, owner => {
+      emitOnStart("event from activate")
+      log.log("activate done")
+      new Subscription(owner, cleanup = () => {
+        emitOnStart("event from cleanup")
+        log.log("cleanup done")
+      })
+    })
+    log.assertEvents("activate done", "event from activate")
+
+    sub.kill()
+    log.assertEvents("cleanup done", "event from cleanup")
+  }
+
+  // -- Order of subscriptions --
+
+  it("prepended subscriptions are activated and deactivated first") {
+    val f = new Fixture
+    f.addSub("1")(())
+    DynamicSubscription.subscribeCallback(f.dynOwner, _ => f.log("activate:callback"), prepend = true)
+    DynamicSubscription.unsafe(
+      f.dynOwner,
+      owner => {
+        f.log("activate:unsafe")
+        new Subscription(owner, cleanup = () => f.log("cleanup:unsafe"))
+      },
+      prepend = true
+    )
+
+    f.dynOwner.activate()
+    f.assertEvents("activate:unsafe", "activate:callback", "activate:1")
+
+    f.dynOwner.deactivate()
+    f.assertEvents("cleanup:unsafe", "cleanup:1")
+    f.assertOwner(isActive = false, numSubscriptions = 3)
+  }
+
   // -- Real double kills --
   //  These are logic errors, so we want to surface them to the users, but the
   //  subscription is already dead, so there is no need to interrupt the caller: `kill()`
@@ -392,6 +563,8 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
     f.assertOwner(isActive = true, numSubscriptions = 0)
   }
 
+  // #TODO[Bug] To be reviewed: this pins the current behaviour, but we probably shouldn't
+  //  report an error here. We don't when the owner's deactivation triggers this cleanup.
   it("double kill is reported - inside the cleanup that was triggered by the first kill()") {
     val f = new Fixture
     f.addSub("1") {

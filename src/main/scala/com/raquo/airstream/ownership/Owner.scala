@@ -24,6 +24,8 @@ extends Named {
   protected val subscriptions: JsResilientIterator[Subscription] =
     new JsResilientIterator
 
+  @inline def numSubscriptions: Int = subscriptions.length
+
   protected def killSubscriptions(): Unit = {
     if (FeatureFlags.V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145: @nowarn("msg=deprecated")) {
       // We use `forEachExistingAndAppended`, not `forEachExisting`: a subscription's

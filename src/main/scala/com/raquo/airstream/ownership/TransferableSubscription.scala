@@ -30,8 +30,6 @@ import com.raquo.airstream.ownership.TransferableSubscription.ActivationState
   *                   inactive, so `deactivate` will not be called. We will call
   *                   `activate` again the next time that the owner is activated, or when
   *                   transferring to another active owner.
-  *                   #TODO[Bug] Changing or restarting the owner inside of `activate`
-  *                    does not work properly yet, see [[setOwner]].
   * @param deactivate Must not throw. If it does, this subscription is still
   *                   considered deactivated.
   */
@@ -91,17 +89,17 @@ class TransferableSubscription(
     *       either re-activate that owner, or transfer this subscription to another
     *       active owner.
     *
-    * #TODO[Bug] Those allowed calls currently only work if `deactivate()` is running
-    *  because the current owner is being deactivated. If it's running because of a
-    *  [[clearOwner]] or [[setOwner]] call, they throw "another setOwner or clearOwner
-    *  call is in progress" (or, if called with the same owner that is being cleared,
-    *  they're silently ignored). This is a known bug, not intended behaviour.
+    * #TODO[Bug] Changing the owner inside `deactivate()` currently only works if
+    *  `deactivate()` is running because the current owner is being deactivated. If it's
+    *  running because of a [[clearOwner]] or [[setOwner]] call, this throws "another
+    *  setOwner or clearOwner call is in progress" (or, if called with the same owner that
+    *  is being cleared, it's silently ignored). This is a known bug, not intended
+    *  behaviour.
     *
-    * #TODO[Bug] Don't change the owner of this subscription, or restart its owner, inside
-    *  its own `activate()` callback. Depending on what called `activate()`, this
-    *  subscription can end up inactive under an active owner, or registered with both
-    *  owners. This is a known bug, not intended behaviour. It includes observers of
-    *  signals' initial values, but not of events emitted on start.
+    * Note: You can change the owner of this subscription, or deactivate or restart its
+    *       owner, inside its own `activate()` callback. This doesn't call any callbacks
+    *       while `activate()` is running. When it returns, we call `deactivate()` if this
+    *       subscription doesn't have an active owner at that point.
     */
   def setOwner(nextOwner: DynamicOwner): Unit = {
     Transaction.onStart.shared {
@@ -134,9 +132,8 @@ class TransferableSubscription(
 
         // We check our own activation state rather than the current owner's – see
         // [[currentOwnerActivationState]].
-        isLiveTransferInProgress = isNextOwnerActiveOrActivating && (
-          activationState == ActivationState.Active || activationState == ActivationState.Activating
-        )
+        isLiveTransferInProgress =
+          isNextOwnerActiveOrActivating && activationState == ActivationState.Active
 
         // It's hard to wrap your head around this isLiveTransferInProgress logic.
         //  - essentially when transferring this subscription from one owner to another
@@ -146,84 +143,107 @@ class TransferableSubscription(
         //    we look up to see when we shouldn't make those activate() and deactivate()
         //    calls.
 
-        // Remember that killing a subscription will only call deactivate() if we're not transferring
-        // #TODO[Docs] Somehow this snippet below seems to only call subscription.deactivate() when
-        //  moving it from active to inactive owner. I get the "active" part – the `maybeCurrentOwner`
-        //  check is in DynamicOwner.removeSubscriptionNow, but I don't understand (anymore) why we aren't
-        //  getting undesirable deactivation here if we're doing a live transfer.
-        //  Figure it out and write a more detailed comment eventually.
+        // In a live transfer, this doesn't call `deactivate()`, see `cleanup` below.
         maybeSubscription.foreach { subscription =>
           killSubscription(subscription)
           maybeSubscription = None
         }
 
-        val newPilotSubscription = DynamicSubscription.unsafe(
-          nextOwner,
+        val newPilotSubscription = DynamicSubscription.unsafeUnregistered(
+          dynamicOwner = nextOwner,
           activate = parentOwner => {
-            // If transfer is in progress, this activate method will be called immediately
-            // in this NEW subscription that we're creating, so we need to skip activation
-            // because there is no gap in ownership, just a transfer.
-            // (proof – the previous subscription is active)
-            if (!isLiveTransferInProgress) {
-              // `deactivate()` can transfer this subscription to an inactive owner, and
-              // then activate that owner. The other ensureNotDeactivating() call in
-              // `setOwner` (above) can't catch this case.
-              ensureNotDeactivating()
-              // println(s"    - activating pilot dynSub which is:")
-              _activationState = ActivationState.Activating
-              // If `activate()` causes another activation, e.g. by transferring this
-              // subscription to another active owner, that other activation is done before
-              // `activate()` returns or throws. The state is not `Activating` then, and we
-              // must not overwrite it, because it belongs to that other activation.
-              try {
-                activate()
-                if (_activationState == ActivationState.Activating) {
-                  _activationState = ActivationState.Active
-                }
-              } catch {
-                case err: Throwable =>
-                  if (_activationState == ActivationState.Activating) {
-                    _activationState = ActivationState.Inactive
-                  }
-                  throw err // DynamicSubscription will report it
-              }
-            } else {
-              // This matters if `activate()` is what's making this transfer – see above.
-              _activationState = ActivationState.Active
-            }
-            new Subscription(
-              parentOwner,
+            // Our owner was just activated, but we can't call `activate()` if our
+            // `deactivate()` is still running. Throw an error, so that the user knows that
+            // this subscription was not activated.
+            // This happens if `deactivate()` transfers us to an inactive owner, and then
+            // activates that owner. The check at the top of `setOwner` can't catch that.
+            ensureNotDeactivating()
+
+            // We create this subscription before calling `activate()`, so that if
+            // `activate()` deactivates our DynamicOwner, that kills `parentOwner`,
+            // and this subscription with it, properly cleaning it up.
+            val subscription = new Subscription(
+              owner = parentOwner,
               cleanup = () => {
-                // If transfer is in progress when this cleanup happens, this means this cleanup
-                // method was be called when killing the PREVIOUS subscription that we're replacing,
-                // so we need to skip deactivation here because now the NEW subscription will do it instead.
-                if (!isLiveTransferInProgress) {
-                  _activationState = ActivationState.Deactivating
-                  try {
-                    deactivate()
-                  } finally {
-                    _activationState = ActivationState.Inactive
+                // If subscription is Activating, we don't call `deactivateNow()` here, because
+                // we do it after `activate()` call returns if it's needed (see below).
+                if (activationState == ActivationState.Active && !isLiveTransferInProgress) {
+                  // If `activate()` transfers us to another active owner, the previous
+                  // owner's `subscription` is only killed after `activate()` returns. We
+                  // already belong to the new owner then, so we need to remain active.
+                  // Note: while we're killing the previous subscription,
+                  // `currentOwnerActivationState` is still that of the previous owner, so it
+                  // doesn't tell us whether we were replaced.
+                  val wasReplaced = !isKillingSubscription && currentOwnerActivationState.exists(_.isActiveOrActivating)
+                  if (!wasReplaced) {
+                    deactivateNow()
                   }
                 }
               }
             )
+
+            // Whether we need to call `activate()` depends on our state:
+            // - Inactive: yes.
+            // - Active: no, this is a live transfer (`isLiveTransferInProgress`).
+            //   Or, only with the legacy `V18_IMMEDIATE_DYNSUB_REMOVAL_FIX_145 = false`:
+            //   the previous owner is still activating or deactivating, which delays
+            //   killing our previous subscription, so we haven't called `deactivate()`.
+            // - Activating: no, `activate()` is already running. It has changed or
+            //   restarted our owner, and that's what triggered this callback.
+            // - Deactivating: not possible here, see `ensureNotDeactivating()` above.
+            if (activationState == ActivationState.Inactive) {
+              // println(s"    - activating pilot dynSub which is:")
+              _activationState = ActivationState.Activating
+              try {
+                activate()
+                _activationState = ActivationState.Active
+                // `activate()` can clear, change, or deactivate our owner. We didn't call
+                // `deactivate()` when that happened (see `cleanup`), so do it now.
+                if (!currentOwnerActivationState.exists(_.isActiveOrActivating)) {
+                  deactivateNow()
+                }
+              } catch {
+                case err: Throwable =>
+                  _activationState = ActivationState.Inactive
+                  // DynamicSubscription only manages the subscription that we return, and
+                  // we're not returning it, so we need to clean it up ourselves.
+                  if (!subscription.isKilled) {
+                    subscription.kill()
+                  }
+                  throw err // DynamicSubscription will report it
+              }
+            }
+            subscription
           }
         )
 
         // println(s"    - created pilot $newPilotSubscription")
 
+        // Set this before `register()`, because `register()` can call `activate()`, which
+        // can change our owner again. That needs to find and kill this new subscription.
         maybeSubscription = Some(newPilotSubscription)
+        newPilotSubscription.register()
 
         isLiveTransferInProgress = false
       }
     }
   }
 
+  /** @Throws Exception if `deactivate()` throws. */
+  private def deactivateNow(): Unit = {
+    _activationState = ActivationState.Deactivating
+    try {
+      deactivate()
+    } finally {
+      _activationState = ActivationState.Inactive
+    }
+  }
+
   /**  - We can't activate this subscription until it's done deactivating.
     *  - We also can't treat this as a live transfer, because the subscription
     *    is already (partially) deactivated.
-    *  - Without this check, the subscription would end up inactive under an
-    *    active owner, and would be deactivated twice.
+    *  - Without this error, the user wouldn't know that the subscription was not
+    *    activated, even though its owner is active.
     */
   private def ensureNotDeactivating(): Unit = {
     if (activationState == ActivationState.Deactivating) {
@@ -288,15 +308,11 @@ object TransferableSubscription {
       */
     case object Inactive extends ActivationState
 
-    /** While the `activate()` callback is running */
+    /** While the `activate()` callback is running, even if it changes the owner */
     case object Activating extends ActivationState
 
     /** From the end of the `activate()` callback, until the start of the `deactivate()`
       * callback.
-      *
-      * If `activate()` transfers this subscription to another active owner, the state is
-      * [[Active]] right after that transfer, even though `activate()` is still running.
-      * #TODO[Bug] Such transfers don't work properly yet, see [[setOwner]].
       */
     case object Active extends ActivationState
 
