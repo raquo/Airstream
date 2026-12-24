@@ -43,10 +43,19 @@ class DynamicSubscription private (
   // @Note this can be None even if this dynamic subscription is active (if activate() returned None)
   private var maybeCurrentSubscription: Option[Subscription] = None
 
-  /** Note: this var is only guaranteed accurate inside onActivate. See comments below. */
-  private var isPendingDeactivation = false
+  /** Whether `activate` is running. If `activate` deactivates or restarts this same
+    * subscription, e.g. by killing it, or by restarting its owner, this becomes false
+    * even before `activate` returns.
+    */
+  private var isActivating: Boolean = false
 
-  dynamicOwner.addSubscription(this, prepend)
+  /** Adds this subscription to its owner. If the owner is active, this calls `activate`.
+    * Must be called exactly once, right after creating this subscription.
+    */
+  private[ownership] def register(): this.type = {
+    dynamicOwner.addSubscription(this, prepend)
+    this
+  }
 
   /** State of the owner, not of this subscription: while the owner is activating or
     * deactivating, this subscription might or might not have been reached yet.
@@ -68,16 +77,33 @@ class DynamicSubscription private (
   private[ownership] def onActivate(owner: Owner): Unit = {
     // println(s"      - activating $this")
     Transaction.onStart.shared {
-      isPendingDeactivation = false // ensure this, in case we've called `onDeactivate` while sub was deactivated.
+      isActivating = true
       try {
-        maybeCurrentSubscription = activate(owner)
-        if (isPendingDeactivation) {
-          // println("      -> killing self after pending")
-          onDeactivate()
-          isPendingDeactivation = false
+        val maybeSubscription = activate(owner)
+        if (isActivating) {
+          isActivating = false
+          maybeCurrentSubscription = maybeSubscription
+        } else {
+          // In this branch:
+          // - `activate` callback has deactivated this DynamicSubscription
+          //   while it was running, so `onDeactivate` (see below) couldn't
+          //   kill this `subscription` (it wasn't returned yet), and so we
+          //   need to do it here.
+          // - Note: that subscription could already be killed if the whole
+          //   `dynamicOwner` was deactivated, not just this subscription.
+          // - Don't touch `maybeCurrentSubscription`: if `activate` also
+          //   reactivated `dynamicOwner`, it contains the subscription from
+          //   that newer activation.
+          maybeSubscription.foreach { subscription =>
+            if (!subscription.isKilled) {
+              subscription.kill()
+            }
+          }
         }
       } catch {
-        case err: Throwable => AirstreamError.sendUnhandledError(err)
+        case err: Throwable =>
+          isActivating = false
+          AirstreamError.sendUnhandledError(err)
       }
     }
   }
@@ -88,11 +114,12 @@ class DynamicSubscription private (
   private[ownership] def onDeactivate(): Unit = {
     // println(s"      - deactivating $this")
     Transaction.onStart.shared {
-      maybeCurrentSubscription.fold {
-        // If current Subscription is empty, we must have triggered deactivation while activating it.
-        //  - Or maybe we called onDeactivate on already-deactivated subscription, but no harm in that case.
-        isPendingDeactivation = true
-      } { currentSubscription =>
+      // If we're being called from inside `activate`, it hasn't returned
+      // its subscription yet, so we can't kill it here. Setting this to
+      // `false` tells `onActivate` to kill it as soon as `activate`
+      // returns (see above).
+      isActivating = false
+      maybeCurrentSubscription.foreach { currentSubscription =>
         // println("      -> kill current sub")
         // Must clear this before running user code (`cleanup`), because that code might
         // `kill()` this same DynamicSubscription. That's legitimate, e.g. for one-time
@@ -121,6 +148,19 @@ object DynamicSubscription {
     activate: Owner => Subscription,
     prepend: Boolean = false
   ): DynamicSubscription = {
+    unsafeUnregistered(dynamicOwner, activate, prepend).register()
+  }
+
+  /** Same as [[unsafe]], but doesn't add the subscription to its owner –
+    * you'll need to call `register()` on the result. Do not call any methods
+    * on the subscription until you call `register()`. Use this if you need a
+    * reference to the subscription before `activate` is called.
+    */
+  private[ownership] def unsafeUnregistered(
+    dynamicOwner: DynamicOwner,
+    activate: Owner => Subscription,
+    prepend: Boolean = false
+  ): DynamicSubscription = {
     new DynamicSubscription(dynamicOwner, (owner: Owner) => Some(activate(owner)), prepend)
   }
 
@@ -134,10 +174,14 @@ object DynamicSubscription {
     activate: Owner => Unit,
     prepend: Boolean = false
   ): DynamicSubscription = {
-    new DynamicSubscription(dynamicOwner, (owner: Owner) => {
-      activate(owner)
-      None
-    }, prepend)
+    new DynamicSubscription(
+      dynamicOwner = dynamicOwner,
+      activate = (owner: Owner) => {
+        activate(owner)
+        None
+      },
+      prepend = prepend
+    ).register()
   }
 
   @inline def subscribeObserver[A](
@@ -169,6 +213,9 @@ object DynamicSubscription {
     eventStream: EventStream[A],
     writeBus: WriteBus[A]
   ): DynamicSubscription = {
-    DynamicSubscription.unsafe(dynamicOwner, owner => writeBus.addSource(eventStream)(owner))
+    DynamicSubscription.unsafe(
+      dynamicOwner = dynamicOwner,
+      activate = owner => writeBus.addSource(eventStream)(owner)
+    )
   }
 }

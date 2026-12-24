@@ -407,14 +407,15 @@ class CallbackErrorsSpec extends OwnershipSpec {
     lazy val sub1: DynamicSubscription = DynamicSubscription.unsafe(f.dynOwner, owner => {
       sub1.kill()
       val innerSub = new Subscription(owner, cleanup = () => f.onCleanup("1"))
-      innerSub.kill() // this is not allowed, so it's reported
+      // This is not allowed, but it's not reported in this case: we don't need to kill
+      // `innerSub`, because `sub1` is already killed.
+      innerSub.kill()
       innerSub
     })
     val _ = sub1
     f.addSub("2")
 
     f.dynOwner.activate()
-    assertUnhandledErrors(alreadyKilledMessage)
     f.assertEvents("cleanup:1", "activate:2")
     f.assertOwner(isActive = true, numSubscriptions = 1)
   }
@@ -541,8 +542,8 @@ class CallbackErrorsSpec extends OwnershipSpec {
     assert(sub.activationState == ActivationState.Active)
   }
 
-  // `activate()` changes the owner, and then throws. If that caused another activation,
-  // the subscription remains active.
+  // `activate()` changes the owner, and then throws. The owner change takes effect, but
+  // the subscription is inactive, even if its new owner is active.
 
   /** Runs `onActivate` inside of the first activation, and then throws. */
   private def makeFailingOnce(f: Fixture)(onActivate: TransferableSubscription => Unit): TransferableSubscription = {
@@ -572,24 +573,23 @@ class CallbackErrorsSpec extends OwnershipSpec {
       f.dynOwner.activate()
       assertUnhandledErrors("activate failed")
       f.assertEvents("activate")
-      assert(sub.activationState == ActivationState.Active)
+      assert(sub.activationState == ActivationState.Inactive)
       f.assertOwner(isActive = true, numSubscriptions = 0)
       f2.assertOwner(isActive = true, numSubscriptions = 1)
 
       if (isOwnerRestartedLater) {
         f2.dynOwner.deactivate()
-        f.assertEvents("deactivate")
-        assert(sub.activationState == ActivationState.Inactive)
+        f.assertEvents()
         f2.dynOwner.activate()
-        f.assertEvents("activate")
       } else {
         sub.setOwner(f3.dynOwner)
-        f.assertEvents() // live transfer
-        assert(sub.activationState == ActivationState.Active)
-        sub.clearOwner()
-        f.assertEvents("deactivate")
-        assert(sub.activationState == ActivationState.Inactive)
       }
+      f.assertEvents("activate")
+      assert(sub.activationState == ActivationState.Active)
+
+      sub.clearOwner()
+      f.assertEvents("deactivate")
+      assert(sub.activationState == ActivationState.Inactive)
     }
   }
 
@@ -621,6 +621,29 @@ class CallbackErrorsSpec extends OwnershipSpec {
     }
   }
 
+  for (isActivateThrowing <- List(true, false)) {
+    val label = if (isActivateThrowing) "activate()" else "deactivate() called right after activate()"
+
+    itInBothRemovalModes(s"TransferableSubscription: $label throws, and nothing remains in the owner") {
+      val f = new Fixture
+      f.dynOwner.activate()
+      val currentOwner = f.dynOwner.maybeCurrentOwner.get
+      lazy val sub: TransferableSubscription = new TransferableSubscription(
+        activate = () => if (isActivateThrowing) throw new Exception("failed") else sub.clearOwner(),
+        deactivate = () => throw new Exception("failed")
+      )
+
+      (1 to 3).foreach { _ =>
+        sub.setOwner(f.dynOwner)
+        assertUnhandledErrors("failed")
+        assert(sub.activationState == ActivationState.Inactive)
+        sub.clearOwner()
+        f.assertOwner(isActive = true, numSubscriptions = 0)
+        assert(currentOwner.numSubscriptions == 0)
+      }
+    }
+  }
+
   it("TransferableSubscription: activate() restarts its owner, then throws") {
     val f = new Fixture
     f.dynOwner.activate()
@@ -631,7 +654,13 @@ class CallbackErrorsSpec extends OwnershipSpec {
 
     sub.setOwner(f.dynOwner)
     assertUnhandledErrors("activate failed")
-    f.assertEvents("activate", "activate")
+    f.assertEvents("activate") // it's not called again while it's running
+    assert(sub.activationState == ActivationState.Inactive)
+
+    f.dynOwner.deactivate()
+    f.assertEvents()
+    f.dynOwner.activate()
+    f.assertEvents("activate")
     assert(sub.activationState == ActivationState.Active)
 
     sub.clearOwner()

@@ -46,6 +46,21 @@ class OwnerSpec extends OwnershipSpec {
     // @TODO[Airstream] Check that killing manually does not result in double-kill
   }
 
+  it("numSubscriptions") {
+    val owner = new TestableOwner
+    assert(owner.numSubscriptions == 0)
+
+    val sub1 = new Subscription(owner, cleanup = () => ())
+    new Subscription(owner, cleanup = () => ())
+    assert(owner.numSubscriptions == 2)
+
+    sub1.kill()
+    assert(owner.numSubscriptions == 1)
+
+    owner.killSubscriptions()
+    assert(owner.numSubscriptions == 0)
+  }
+
   it("OneTimeOwner is unusable after it's killed") {
 
     var errorCallbackCounter = 0
