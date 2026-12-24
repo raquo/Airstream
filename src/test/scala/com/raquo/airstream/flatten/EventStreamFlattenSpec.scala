@@ -8,6 +8,7 @@ import com.raquo.airstream.ownership.Owner
 
 import scala.annotation.nowarn
 import scala.collection.mutable
+import scala.concurrent.Future
 
 class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
 
@@ -87,63 +88,83 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     effects.toList shouldBe range.map(i => Effect("obs0", i * 3 * 7))
   }
 
-  private def delayedStream(points: Seq[Int], interval: Int, valueF: Int => Int = identity): EventStream[Int] = {
-    val bus = new EventBus[Int]()
-    points.foreach { i =>
-      delay(i * interval) {
-        bus.writer.onNext(valueF(i))
+  /** Emits the given events one by one, waiting for a `delay(0)` timer after each one.
+    *
+    * Timers with equal delays fire in the order they were set, and JS runs all pending
+    * promise callbacks between them. So, if emitting an event creates a stream from a
+    * `delay(0)` future, that stream emits before the next event here, even on a busy
+    * machine. Don't use longer delays in such futures.
+    */
+  private def emitInOrder(events: (EventBus[Int], Int)*): Future[Unit] = {
+    events.foldLeft(Future.unit) { case (previous, (bus, value)) =>
+      previous.flatMap { _ =>
+        bus.emit(value)
+        delay(0)(())
       }
     }
-    bus.events
   }
 
-  /** Stability: make sure the outer delayedStream interval is large enough to ensure all events
-    * emitted by the inner delayedStream are processed. Just because the interval is set to 6ms
-    * does not mean that this is what it will be. It's merely the lower bound.
-    */
-  it("from-future map-flatten") {
+  it("async map-flatten") {
     implicit val owner: Owner = new TestableOwner
 
-    val range1 = 1 to 3
-    val range2 = 1 to 2
-    val stream = delayedStream(range1, interval = 30)
+    val outerBus = new EventBus[Int]
+    val innerBus1 = new EventBus[Int]
+    val innerBus2 = new EventBus[Int]
+    val innerBus3 = new EventBus[Int]
+    val innerBuses = Map(1 -> innerBus1, 2 -> innerBus2, 3 -> innerBus3)
 
     val flatStream =
-      stream
+      outerBus.events
         .map { v =>
-          delayedStream(range2, interval = 6, _ * v)
+          innerBuses(v).events.map(_ * v)
         }
         .flattenSwitch
 
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    delay(150) {
-      subscription0.kill()
-      effects.toList shouldBe range1.flatMap(i =>
-        range2.map(j =>
-          Effect("obs0", i * j)
+    emitInOrder(
+      outerBus -> 1,
+      innerBus1 -> 1,
+      innerBus1 -> 2,
+      // --
+      outerBus -> 2,
+      innerBus2 -> 1,
+      innerBus2 -> 2,
+      // --
+      outerBus -> 3,
+      innerBus3 -> 1,
+      innerBus3 -> 2,
+    ).flatMap { _ =>
+      // Wait a bit to make sure that no unexpected events arrive late
+      delay(20) {
+        subscription0.kill()
+        effects.toList shouldBe List(
+          Effect("obs0", 1 * 1),
+          Effect("obs0", 1 * 2),
+          Effect("obs0", 2 * 1),
+          Effect("obs0", 2 * 2),
+          Effect("obs0", 3 * 1),
+          Effect("obs0", 3 * 2),
         )
-      )
+      }
     }
   }
 
-  /** Stability: make sure the outer delayedStream interval is large enough to ensure all events
-    * emitted by the inner delayedStream are processed. Just because the interval is set to 6ms
-    * does not mean that this is what it will be. It's merely the lower bound.
-    */
   it("three-level from-future map-flatten") {
     implicit val owner: Owner = new TestableOwner
 
-    val range1 = 1 to 3
-    val range2 = 1 to 2
-    val stream = delayedStream(range1, interval = 40)
+    val outerBus = new EventBus[Int]
+    val innerBus1 = new EventBus[Int]
+    val innerBus2 = new EventBus[Int]
+    val innerBus3 = new EventBus[Int]
+    val innerBuses = Map(1 -> innerBus1, 2 -> innerBus2, 3 -> innerBus3)
 
     val flatStream =
-      stream
+      outerBus.events
         .map { v =>
-          delayedStream(range2, interval = 6, _ * v).map { vv =>
-            EventStream.fromFuture(delay(1)(vv * 7))
+          innerBuses(v).events.map(_ * v).map { vv =>
+            EventStream.fromFuture(delay(0)(vv * 7))
           }.flattenSwitch
         }
         .flattenSwitch
@@ -151,11 +172,31 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    delay(200) {
-      subscription0.kill()
-      effects.toList shouldBe range1.flatMap(i =>
-        range2.map(j => Effect("obs0", i * j * 7))
-      )
+    emitInOrder(
+      outerBus -> 1,
+      innerBus1 -> 1,
+      innerBus1 -> 2,
+      // --
+      outerBus -> 2,
+      innerBus2 -> 1,
+      innerBus2 -> 2,
+      // --
+      outerBus -> 3,
+      innerBus3 -> 1,
+      innerBus3 -> 2,
+    ).flatMap { _ =>
+      // Wait a bit to make sure that no unexpected events arrive late
+      delay(20) {
+        subscription0.kill()
+        effects.toList shouldBe List(
+          Effect("obs0", 1 * 1 * 7),
+          Effect("obs0", 1 * 2 * 7),
+          Effect("obs0", 2 * 1 * 7),
+          Effect("obs0", 2 * 2 * 7),
+          Effect("obs0", 3 * 1 * 7),
+          Effect("obs0", 3 * 2 * 7),
+        )
+      }
     }
   }
 
@@ -199,63 +240,97 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     effects.toList shouldBe range.map(i => Effect("obs0", i * 3 * 7))
   }
 
-  /** Stability: make sure the outer delayedStream interval is large enough to ensure all events
-    * emitted by the inner delayedStream are processed. Just because the interval is set to 6ms
-    * does not mean that this is what it will be. It's merely the lower bound.
-    */
-  it("from-future flatMapSwitch") {
+  it("async flatMapSwitch") {
     implicit val owner: Owner = new TestableOwner
 
-    val range1 = 1 to 3
-    val range2 = 1 to 2
-    val stream = delayedStream(range1, interval = 40)
+    val outerBus = new EventBus[Int]
+    val innerBus1 = new EventBus[Int]
+    val innerBus2 = new EventBus[Int]
+    val innerBus3 = new EventBus[Int]
+    val innerBuses = Map(1 -> innerBus1, 2 -> innerBus2, 3 -> innerBus3)
 
     val flatStream =
-      stream
+      outerBus.events
         .flatMapSwitch { v =>
-          delayedStream(range2, interval = 6, _ * v)
+          innerBuses(v).events.map(_ * v)
         }
 
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    delay(200) {
-      subscription0.kill()
-      effects.toList shouldBe range1.flatMap(i =>
-        range2.map(j =>
-          Effect("obs0", i * j)
+    emitInOrder(
+      outerBus -> 1,
+      innerBus1 -> 1,
+      innerBus1 -> 2,
+      // --
+      outerBus -> 2,
+      innerBus2 -> 1,
+      innerBus2 -> 2,
+      // --
+      outerBus -> 3,
+      innerBus3 -> 1,
+      innerBus3 -> 2,
+    ).flatMap { _ =>
+      // Wait a bit to make sure that no unexpected events arrive late
+      delay(20) {
+        subscription0.kill()
+        effects.toList shouldBe List(
+          Effect("obs0", 1 * 1),
+          Effect("obs0", 1 * 2),
+          Effect("obs0", 2 * 1),
+          Effect("obs0", 2 * 2),
+          Effect("obs0", 3 * 1),
+          Effect("obs0", 3 * 2),
         )
-      )
+      }
     }
   }
 
-  /** Stability: make sure the outer delayedStream interval is large enough to ensure all events
-    * emitted by the inner delayedStream are processed. Just because the interval is set to 6ms
-    * does not mean that this is what it will be. It's merely the lower bound.
-    */
   it("three-level from-future flatMapSwitch") {
     implicit val owner: Owner = new TestableOwner
 
-    val range1 = 1 to 3
-    val range2 = 1 to 2
-    val stream = delayedStream(range1, interval = 40)
+    val outerBus = new EventBus[Int]
+    val innerBus1 = new EventBus[Int]
+    val innerBus2 = new EventBus[Int]
+    val innerBus3 = new EventBus[Int]
+    val innerBuses = Map(1 -> innerBus1, 2 -> innerBus2, 3 -> innerBus3)
 
     val flatStream =
-      stream
+      outerBus.events
         .flatMapSwitch { v =>
-          delayedStream(range2, interval = 6, _ * v).flatMapSwitch { vv =>
-            EventStream.fromFuture(delay(1)(vv * 7))
+          innerBuses(v).events.map(_ * v).flatMapSwitch { vv =>
+            EventStream.fromFuture(delay(0)(vv * 7))
           }
         }
 
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    delay(200) {
-      subscription0.kill()
-      effects.toList shouldBe range1.flatMap(i =>
-        range2.map(j => Effect("obs0", i * j * 7))
-      )
+    emitInOrder(
+      outerBus -> 1,
+      innerBus1 -> 1,
+      innerBus1 -> 2,
+      // --
+      outerBus -> 2,
+      innerBus2 -> 1,
+      innerBus2 -> 2,
+      // --
+      outerBus -> 3,
+      innerBus3 -> 1,
+      innerBus3 -> 2,
+    ).flatMap { _ =>
+      // Wait a bit to make sure that no unexpected events arrive late
+      delay(20) {
+        subscription0.kill()
+        effects.toList shouldBe List(
+          Effect("obs0", 1 * 1 * 7),
+          Effect("obs0", 1 * 2 * 7),
+          Effect("obs0", 2 * 1 * 7),
+          Effect("obs0", 2 * 2 * 7),
+          Effect("obs0", 3 * 1 * 7),
+          Effect("obs0", 3 * 2 * 7),
+        )
+      }
     }
   }
 
