@@ -1,6 +1,8 @@
 package com.raquo.airstream.ownership
 
+import com.raquo.airstream.core.{EventStream, Transaction}
 import com.raquo.airstream.ownership.TransferableSubscription.ActivationState
+import com.raquo.airstream.state.Var
 
 class TransferableSubscriptionSpec extends OwnershipSpec {
 
@@ -1275,6 +1277,280 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     }
   }
 
+  // -- Changing the owner in an observer of an event emitted on start --
+  //
+  // The observer is added in `activate()` or `deactivate()`, but it only runs after
+  // `setOwner()` or `clearOwner()` is done, so it can change the owner again.
+
+  /** Logs activations and deactivations. The first activation or deactivation (depending
+    * on `changeOnActivate`) starts `stream`, then calls `emit`, and `change` is called by
+    * the observer of that stream.
+    */
+  private class ChangingOnStartEventSub(
+    changeOnActivate: Boolean,
+    change: TransferableSubscription => Unit,
+    stream: EventStream[Any] = EventStream.fromValue(()),
+    emit: () => Unit = () => ()
+  ) extends EventLog {
+
+    private var isFirst = true
+
+    private val streamOwner = new ManualOwner
+
+    val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => {
+        log("activate")
+        if (changeOnActivate) startStream()
+      },
+      deactivate = () => {
+        log("deactivate")
+        if (!changeOnActivate) startStream()
+      }
+    )
+
+    private def startStream(): Unit = {
+      if (isFirst) {
+        isFirst = false
+        stream.foreach { _ =>
+          log("change")
+          change(sub)
+          log("changed") // i.e. it did not throw
+        }(streamOwner)
+        emit()
+      }
+    }
+
+    def assertSub(state: ActivationState, hasOwner: Boolean): Unit = {
+      assert(sub.activationState == state)
+      assert(sub.hasOwner == hasOwner)
+    }
+  }
+
+  for (isInTransaction <- List(false, true)) {
+    val suffix = if (isInTransaction) ", inside a transaction" else ""
+
+    def run(code: => Unit): Unit = {
+      if (isInTransaction) Transaction(_ => code) else code
+    }
+
+    it(s"clearOwner in an on-start observer - when triggered by setOwner$suffix") {
+      val owner1 = makeDynamicOwner()
+      owner1.activate()
+      val t = new ChangingOnStartEventSub(changeOnActivate = true, _.clearOwner())
+
+      run(t.sub.setOwner(owner1))
+      t.assertEvents("activate", "change", "deactivate", "changed")
+      t.assertSub(ActivationState.Inactive, hasOwner = false)
+      assert(owner1.numSubscriptions == 0)
+
+      withClue("still usable:") {
+        t.sub.setOwner(owner1)
+        t.assertEvents("activate")
+        t.assertSub(ActivationState.Active, hasOwner = true)
+      }
+    }
+
+    it(s"transfer to another active owner in an on-start observer - when triggered by setOwner$suffix") {
+      val owner1 = makeDynamicOwner()
+      val owner2 = makeDynamicOwner()
+      owner1.activate()
+      owner2.activate()
+      val t = new ChangingOnStartEventSub(changeOnActivate = true, _.setOwner(owner2))
+
+      run(t.sub.setOwner(owner1))
+      t.assertEvents("activate", "change", "changed") // live transfer
+      t.assertSub(ActivationState.Active, hasOwner = true)
+      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
+
+      withClue("follows owner2 only:") {
+        owner1.deactivate()
+        t.assertEvents()
+        owner2.deactivate()
+        t.assertEvents("deactivate")
+        t.assertSub(ActivationState.Inactive, hasOwner = true)
+      }
+    }
+
+    it(s"transfer to an inactive owner in an on-start observer - when triggered by setOwner$suffix") {
+      val owner1 = makeDynamicOwner()
+      val owner2 = makeDynamicOwner()
+      owner1.activate()
+      val t = new ChangingOnStartEventSub(changeOnActivate = true, _.setOwner(owner2))
+
+      run(t.sub.setOwner(owner1))
+      t.assertEvents("activate", "change", "deactivate", "changed")
+      t.assertSub(ActivationState.Inactive, hasOwner = true)
+      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
+
+      withClue("follows owner2 only:") {
+        owner1.deactivate()
+        t.assertEvents()
+        owner2.activate()
+        t.assertEvents("activate")
+        t.assertSub(ActivationState.Active, hasOwner = true)
+      }
+    }
+
+    for (isOuterClear <- List(true, false)) {
+      val outerLabel = if (isOuterClear) "clearOwner" else "transfer to an inactive owner"
+
+      it(s"transfer to an active owner in an on-start observer - when triggered by $outerLabel$suffix") {
+        val owner1 = makeDynamicOwner()
+        val owner2 = makeDynamicOwner()
+        val owner3 = makeDynamicOwner()
+        owner1.activate()
+        owner2.activate()
+        val t = new ChangingOnStartEventSub(changeOnActivate = false, _.setOwner(owner2))
+        t.sub.setOwner(owner1)
+        t.assertEvents("activate")
+
+        run(if (isOuterClear) t.sub.clearOwner() else t.sub.setOwner(owner3))
+        t.assertEvents("deactivate", "change", "activate", "changed")
+        t.assertSub(ActivationState.Active, hasOwner = true)
+        assert(List(owner1, owner2, owner3).map(_.numSubscriptions) == List(0, 1, 0))
+
+        withClue("follows owner2 only:") {
+          owner1.deactivate()
+          owner3.activate()
+          t.assertEvents()
+          owner2.deactivate()
+          t.assertEvents("deactivate")
+          t.assertSub(ActivationState.Inactive, hasOwner = true)
+        }
+      }
+    }
+  }
+
+  private def testClearOwnerInObserverOf(label: String)(makeSub: => ChangingOnStartEventSub): Unit = {
+    it(s"clearOwner in an observer of $label - when triggered by setOwner") {
+      val owner = makeDynamicOwner()
+      owner.activate()
+      val t = makeSub
+
+      t.sub.setOwner(owner)
+      t.assertEvents("activate", "change", "deactivate", "changed")
+      t.assertSub(ActivationState.Inactive, hasOwner = false)
+      assert(owner.numSubscriptions == 0)
+    }
+  }
+
+  testClearOwnerInObserverOf("signal.toStream") {
+    new ChangingOnStartEventSub(changeOnActivate = true, _.clearOwner(), stream = Var(1).signal.toStream)
+  }
+
+  testClearOwnerInObserverOf("restarted signal.updates") {
+    val number = Var(1)
+    new ChangingOnStartEventSub(changeOnActivate = true, _.clearOwner(), stream = makeUpdatesThatMissed(number, 5))
+  }
+
+  testClearOwnerInObserverOf("a Var updated in activate()") {
+    val number = Var(1)
+    new ChangingOnStartEventSub(
+      changeOnActivate = true,
+      _.clearOwner(),
+      stream = number.signal.updates,
+      emit = () => number.set(2)
+    )
+  }
+
+  /** Stream of updates that will emit `value` when it's restarted */
+  private def makeUpdatesThatMissed(number: Var[Int], value: Int): EventStream[Int] = {
+    val owner = new ManualOwner
+    val updates = number.signal.updates
+    number.signal.foreach(_ => ())(owner)
+    updates.foreach(_ => ())(owner).kill()
+    number.set(value)
+    updates
+  }
+
+  it("several owner changes in on-start observers are made one by one") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    val owner3 = makeDynamicOwner()
+    val owners = List(owner1, owner2, owner3)
+    owners.foreach(_.activate())
+    val streamOwner = new ManualOwner
+    val t = new ChangingOnStartEventSub(
+      changeOnActivate = true,
+      sub => {
+        sub.clearOwner()
+        // Events emitted by an on-start observer are also sent in order.
+        EventStream.fromSeq(List(owner2, owner3)).foreach { owner =>
+          sub.setOwner(owner)
+          assert(owners.filter(_.hasSubscriptions) == List(owner))
+        }(streamOwner)
+      }
+    )
+
+    t.sub.setOwner(owner1)
+    t.assertEvents("activate", "change", "deactivate", "changed", "activate") // then, live transfer
+    t.assertSub(ActivationState.Active, hasOwner = true)
+    assert(owners.map(_.numSubscriptions) == List(0, 0, 1))
+  }
+
+  itInBothRemovalModes("transfer refused inside deactivate() works in an observer of an event emitted before that") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    owner1.activate()
+    owner2.activate()
+    val streamOwner = new ManualOwner
+
+    val log = new EventLog {}
+    lazy val sub: TransferableSubscription = new TransferableSubscription(
+      activate = () => log.log("activate"),
+      deactivate = () => {
+        log.log("deactivate")
+        EventStream.fromValue(()).foreach { _ =>
+          log.log("transfer")
+          sub.setOwner(owner2)
+        }(streamOwner)
+        sub.setOwner(owner2)
+        fail("Unreachable: setOwner did not throw")
+      }
+    )
+    sub.setOwner(owner1)
+    log.assertEvents("activate")
+
+    sub.clearOwner()
+    assertUnhandledErrors(deactivatingMessage)
+    log.assertEvents("deactivate", "transfer", "activate")
+    assert(sub.activationState == ActivationState.Active)
+    assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
+  }
+
+  it("setOwner that runs both deactivate() and activate() sends their events when it's done, catching up first") {
+    val owner1 = makeDynamicOwner()
+    val owner2 = makeDynamicOwner()
+    owner1.activate()
+    val streamOwner = new ManualOwner
+    val number = Var(1)
+    val updates = makeUpdatesThatMissed(number, 5)
+
+    val log = new EventLog {}
+    val sub = new TransferableSubscription(
+      activate = () => {
+        log.log("activate")
+        if (owner2.hasSubscriptions) { // i.e. not on the first activation
+          updates.foreach(n => log.log(s"number:$n"))(streamOwner)
+        }
+      },
+      deactivate = () => {
+        log.log("deactivate")
+        number.set(10)
+        owner2.activate() // the owner that we're transferring to
+      }
+    )
+    sub.setOwner(owner1)
+    log.assertEvents("activate")
+
+    sub.setOwner(owner2)
+    // Same as in any other `shared` block. If the events of `deactivate()` were sent
+    // before `activate()`, `updates` would have missed 5.
+    log.assertEvents("deactivate", "activate", "number:5", "number:10")
+    assert(sub.activationState == ActivationState.Active)
+    assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
+  }
+
   // -- Nested owners --
   //  This is the main use case for TransferableSubscription: a node has its own
   //  DynamicOwner, which is activated and deactivated by the node's pilot subscription,
@@ -1353,6 +1629,28 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     parent1.deactivate()
     node.assertEvents()
     node.assertState(isMounted = true)
+  }
+
+  itInBothRemovalModes("nested node: moving to another active parent in an on-start observer, while it's being mounted") {
+    val parent1 = makeParent(isActive = true)
+    val parent2 = makeParent(isActive = true)
+    val node = new NestedNode(_ => ())
+    DynamicSubscription.subscribeFn[Unit](
+      node.owner,
+      EventStream.fromValue(()),
+      _ => node.pilot.setOwner(parent2)
+    )
+
+    node.pilot.setOwner(parent1)
+    node.assertMounted()
+    assert(List(parent1, parent2).map(_.numSubscriptions) == List(0, 1))
+
+    parent1.deactivate()
+    node.assertEvents()
+    node.assertState(isMounted = true)
+
+    parent2.deactivate()
+    node.assertUnmounted()
   }
 
   // All the ways to unmount a node from its active parent
