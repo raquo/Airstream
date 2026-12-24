@@ -78,9 +78,10 @@ object CustomSource {
         },
         onStop = () => {
           if (passed) {
+            // Reset this first, because `onStop` can start the source again.
+            passed = false
             self.onStop()
           }
-          passed = false
         }
       )
     }

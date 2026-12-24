@@ -25,8 +25,10 @@ object FlowPublisherStream {
       },
       stop = _ => {
         if (subscription ne null) {
-          subscription.cancel()
+          // Reset this first, because `cancel` can start the stream again.
+          val prevSubscription = subscription
           subscription = null
+          prevSubscription.cancel()
         }
       }
     )

@@ -204,11 +204,13 @@ class FetchStream private[web] (
   }
 
   override protected def onStop(): Unit = {
-    maybeAbortStream.foreach { abortStream =>
-      abortStream.removeInternalObserver(maybeAbortStreamObserver.get) // #Safe: maybeAbortStream.nonEmpty guarantees maybeAbortStreamObserver.nonEmpty
-    }
     if (shouldAbortOnStop) {
       maybeAbortController.get.abort() // #Safe: shouldAbortOnStop==true guarantees maybeAbortStreamObserver.nonEmpty in onWillStart
+    }
+    // Stop `abortStream` last, because that can run user code that starts this stream
+    // again, and that creates a new abort controller.
+    maybeAbortStream.foreach { abortStream =>
+      abortStream.removeInternalObserver(maybeAbortStreamObserver.get) // #Safe: maybeAbortStream.nonEmpty guarantees maybeAbortStreamObserver.nonEmpty
     }
   }
 }

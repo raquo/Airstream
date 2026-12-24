@@ -51,11 +51,17 @@ class SwitchStream[I, O](
   )
 
   override protected def onNext(nextValue: I, transaction: Transaction): Unit = {
-    switchToNextStream(nextStream = makeStream(nextValue), isStarting = false)
+    // `parent` can still emit to us after we've stopped, e.g. if we were stopped
+    // by another observer of the same event, or while stopping the inner stream.
+    if (isStarted) {
+      switchToNextStream(nextStream = makeStream(nextValue), isStarting = false)
+    }
   }
 
   override protected def onError(nextError: Throwable, transaction: Transaction): Unit = {
-    switchToNextError(nextError, Some(transaction))
+    if (isStarted) { // See the comment in `onNext`
+      switchToNextError(nextError, Some(transaction))
+    }
   }
 
   override protected def onWillStart(): Unit = {
@@ -91,9 +97,11 @@ class SwitchStream[I, O](
   }
 
   override protected def onStop(): Unit = {
-    parent.removeInternalObserver(observer = this)
     removeInternalObserverFromCurrentEventStream()
     super.onStop()
+    // Remove ourselves from `parent` last, because that can run user code that starts
+    // this stream again, so everything else needs to be cleaned up by then.
+    parent.removeInternalObserver(observer = this)
   }
 
   private def switchToNextStream(nextStream: EventStream[O], isStarting: Boolean): Unit = {
