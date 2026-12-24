@@ -148,38 +148,39 @@ object Transaction {
 
     private[Transaction] val postStartTransactions: JsArray[Transaction] = JsArray()
 
-    /* Put the code that (potentially) adds more than one observer inside.
-     * If that code causes `signal.updates` to restart (and emit the signal's
-     * updated value), this event will be delayed until the rest of your code
-     * in `shared` has finished executing. You can nest `shared` calls if
-     * needed, and Airstream will wait for the outermost `shared` block to
-     * finish running before executing all pendingCallbacks. Currently this
-     * logic is only used to let `signal.updates` and `signal.toStream`
-     * catch up with the signal's current value (see `add`).
-     *
-     * All other transactions that are created in the `shared` block, e.g. by
-     * `fromValue` or by Var updates, are delayed too. They run after those
-     * callbacks, one by one, in the order in which they were created.
-     *
-     * To be more specific, once the outermost `shared` block finishes executing,
-     * a new transaction will be created, and inside of it, all pending callbacks
-     * will be executed. Aside from having the benefit of executing after all
-     * the desired observers have been added, this also has the benefit of sending
-     * out all of those events in the same transaction. This is done to eliminate
-     * glitches (Airstream can avoid FRP glitches only inside a single transaction),
-     * however this can introduce other glitch-like differences in behaviour
-     * compared to the normal flow of events, e.g. observables that could otherwise
-     * never possibly emit an event in the same transaction, might do so when
-     * they're both triggered by this mechanism at the same time. However, in
-     * practice this should hopefully be almost unnoticeable, as the conditions
-     * required to trigger this mechanism are rather specific, and the expected
-     * type of glitches are less likely to be disruptive than the usual ones.
-     *
-     * If you rely on standard Laminar features for automatic management of
-     * subscriptions, you shouldn't ever need to call this manually.
-     *
-     * See https://github.com/raquo/Airstream/#restarting-streams-that-depend-on-signals--signalchanges-
-     */
+    /** Put the code that (potentially) adds more than one observer inside.
+      * If that code causes `signal.updates` to restart (and emit the signal's
+      * updated value), this event will be delayed until the rest of your code
+      * in `shared` has finished executing. You can nest `shared` calls if
+      * needed, and Airstream will wait for the outermost `shared` block to
+      * finish running before executing all pendingCallbacks. Currently this
+      * logic is only used to let `signal.updates` and `signal.toStream`
+      * catch up with the signal's current value (see `add`).
+      *
+      * All other transactions that are created in the `shared` block, e.g. by
+      * `fromValue` or by Var updates, are delayed too. They run after those
+      * callbacks, one by one, in the order in which they were created.
+      * See notes/onStart-batching-vs-ordering.md for the reasoning behind this.
+      *
+      * To be more specific, once the outermost `shared` block finishes executing,
+      * a new transaction will be created, and inside of it, all pending callbacks
+      * will be executed. Aside from having the benefit of executing after all
+      * the desired observers have been added, this also has the benefit of sending
+      * out all of those events in the same transaction. This is done to eliminate
+      * glitches (Airstream can avoid FRP glitches only inside a single transaction),
+      * however this can introduce other glitch-like differences in behaviour
+      * compared to the normal flow of events, e.g. observables that could otherwise
+      * never possibly emit an event in the same transaction, might do so when
+      * they're both triggered by this mechanism at the same time. However, in
+      * practice this should hopefully be almost unnoticeable, as the conditions
+      * required to trigger this mechanism are rather specific, and the expected
+      * type of glitches are less likely to be disruptive than the usual ones.
+      *
+      * If you rely on standard Laminar features for automatic management of
+      * subscriptions, you shouldn't ever need to call this manually.
+      *
+      * See https://github.com/raquo/Airstream/#restarting-streams-that-depend-on-signals--signalchanges-
+      */
     def shared[A](code: => A, when: Boolean = true): A = {
       if (isInSharedStart || !when) {
         // - We are already executing inside the `code` argument passed

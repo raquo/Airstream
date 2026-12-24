@@ -276,6 +276,23 @@ class StreamFromSignalSpec extends UnitSpec {
     effects.toList shouldBe List((2, 20), (3, 30)) // no (3, 20)
   }
 
+  it("Signal.toStream: no glitch when starting streams of the same signal in separate shared blocks in one transaction") {
+    val number = Var(1)
+    val stream1 = number.signal.toStream.startWith(0)
+    val stream2 = number.signal.map(_ * 10).toStream.startWith(0)
+
+    val owner = new TestableOwner
+    val log = mutable.Buffer[(Int, Int)]()
+
+    Transaction { _ =>
+      // Every `foreach` has its own `Transaction.onStart.shared` block.
+      stream1.foreach(_ => ())(owner)
+      stream1.combineWith(stream2).foreach(log += _)(owner)
+    }
+
+    log shouldBe mutable.Buffer((0, 0), (1, 10)) // no (1, 0)
+  }
+
   it("Signal.toStream emits current value on start (unlike Signal.updates)") {
 
     implicit val testOwner: TestableOwner = new TestableOwner
