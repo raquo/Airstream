@@ -74,9 +74,11 @@ class TransferableSubscription(
 
   /** Update the owner of this subscription.
     *
-    * Note: Throws if called with a different active owner from inside this
-    *       subscription's own `deactivate()` callback. Transferring to an inactive
-    *       owner, or calling [[clearOwner]], is allowed there.
+    * Note: You can't make this subscription active again from inside its own `deactivate()`
+    *       callback, do it afterwards instead. Inside `deactivate()`:
+    *        - Transferring to another active owner throws.
+    *        - [[clearOwner]] and transferring to an inactive owner are allowed, unless
+    *          another [[clearOwner]] or [[setOwner]] call is still removing our owner.
     *
     * Note: An owner that is currently deactivating counts as inactive: if this
     *       subscription is active, it's deactivated, and won't be activated until that
@@ -88,13 +90,6 @@ class TransferableSubscription(
     *       active. Calling `setOwner` with the same owner does not help, you need to
     *       either re-activate that owner, or transfer this subscription to another
     *       active owner.
-    *
-    * #TODO[Bug] Changing the owner inside `deactivate()` currently only works if
-    *  `deactivate()` is running because the current owner is being deactivated. If it's
-    *  running because of a [[clearOwner]] or [[setOwner]] call, this throws "another
-    *  setOwner or clearOwner call is in progress" (or, if called with the same owner that
-    *  is being cleared, it's silently ignored). This is a known bug, not intended
-    *  behaviour.
     *
     * Note: You can change the owner of this subscription, or deactivate or restart its
     *       owner, inside its own `activate()` callback. This doesn't call any callbacks
@@ -121,7 +116,9 @@ class TransferableSubscription(
       //  So to be safer, we just short circuit here instead of relying on complex
       //  logic doing what we need in a potentially inconsistent state.
       if (maybeSubscription.exists(_.isOwnedBy(nextOwner))) {
-        // Owner is the same – do nothing
+        // Owner is the same – do nothing, unless it's being cleared or replaced, in which
+        // case this call asks for the opposite, so we throw.
+        ensureNotKilling()
       } else {
         val isNextOwnerActiveOrActivating =
           nextOwner.activationState.isActiveOrActivating
@@ -257,9 +254,9 @@ class TransferableSubscription(
     * at this time, we could end up registered with an owner that we don't know about.
     *
     * This must throw rather than report to unhandled, because we're not doing what the
-    * caller asked for.
-    *
-    * #TODO[Bug] This refuses more than it should – see [[setOwner]].
+    * caller asked for. This includes [[clearOwner]] inside [[clearOwner]]: in Laminar, the
+    * exception prevents the inner call from removing an element from the DOM, which the
+    * outer call is about to do.
     */
   private def ensureNotKilling(): Unit = {
     if (isKillingSubscription) {
@@ -276,6 +273,7 @@ class TransferableSubscription(
     }
   }
 
+  /** Remove the owner of this subscription. See [[setOwner]] for when this can throw. */
   def clearOwner(): Unit = {
     Transaction.onStart.shared { // see comment in `setOwner`
       if (isLiveTransferInProgress) {

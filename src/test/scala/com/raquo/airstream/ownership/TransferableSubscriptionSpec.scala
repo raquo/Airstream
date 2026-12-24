@@ -499,8 +499,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
   // -- Changing the owner from inside this subscription's own deactivate() --
   //  E.g. in Laminar, an element's unmount hook removes or moves that same element.
   //
-  // #Note: Transfers to an active owner are refused for now. That's a known limitation,
-  //  not a final decision. We might support them later.
+  // This is mostly refused, see the scaladoc of `setOwner` for what is allowed.
 
   private val deactivatingMessage = "Unable to activate TransferableSubscription, or transfer it to an active owner, from inside its own deactivate() callback."
 
@@ -889,10 +888,6 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
   // Changing the owner inside `deactivate()` is refused if `deactivate()` was triggered by
   // `clearOwner()` or `setOwner()`. The outer call is not affected, and the subscription
   // remains usable, but the inner call fails.
-  //  - #TODO[Bug] When triggered by `clearOwner()`, this is a known bug, see the scaladoc
-  //    of `setOwner`.
-  //  - When triggered by a transfer to an inactive owner, this is intended for now,
-  //    because the two calls conflict. To be reviewed when we fix the bug above.
 
   for {
     (innerLabel, innerCall) <- List[(String, (TransferableSubscription, DynamicOwner) => Unit)](
@@ -903,11 +898,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
   } {
     val outerLabel = if (isOuterClear) "clearOwner" else "transfer to an inactive owner"
 
-    val testLabel =
-      if (isOuterClear) s"[known bug] $innerLabel inside deactivate() fails"
-      else s"$innerLabel inside deactivate() is refused"
-
-    it(s"$testLabel - when triggered by $outerLabel") {
+    it(s"$innerLabel inside deactivate() is refused - when triggered by $outerLabel") {
       val owner1 = makeDynamicOwner()
       val owner2 = makeDynamicOwner()
       val owner3 = makeDynamicOwner()
@@ -993,19 +984,28 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, 1))
   }
 
-  it("[known bug] setting the same active owner inside deactivate() is silently ignored - when triggered by clearOwner") {
-    // #TODO[Bug] This should either work or throw, like transferring to any other active
-    //  owner.
-    val owner1 = makeDynamicOwner()
-    owner1.activate()
-    val t = new SelfChangingSub(_.setOwner(owner1))
-    t.sub.setOwner(owner1)
-    t.assertEvents("activate")
+  for (isOuterClear <- List(true, false)) {
+    val outerLabel = if (isOuterClear) "clearOwner" else "transfer to an inactive owner"
 
-    t.sub.clearOwner()
-    t.assertEvents("deactivate")
-    t.assertSub(ActivationState.Inactive, hasOwner = false)
-    assert(owner1.numSubscriptions == 0)
+    it(s"setting the same active owner inside deactivate() is refused - when triggered by $outerLabel") {
+      val owner1 = makeDynamicOwner()
+      val owner2 = makeDynamicOwner()
+      owner1.activate()
+      val t = new SelfChangingSub(sub => {
+        assertThrowsWithMessage(ownerChangeInProgressMessage)(sub.setOwner(owner1))
+      })
+      t.sub.setOwner(owner1)
+      t.assertEvents("activate")
+
+      if (isOuterClear) {
+        t.sub.clearOwner()
+      } else {
+        t.sub.setOwner(owner2)
+      }
+      t.assertEvents("deactivate")
+      t.assertSub(ActivationState.Inactive, hasOwner = !isOuterClear)
+      assert(List(owner1, owner2).map(_.numSubscriptions) == List(0, if (isOuterClear) 0 else 1))
+    }
   }
 
   it("setting the same owner inside deactivate() does nothing") {
@@ -1433,9 +1433,11 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     }
   }
 
-  // #Note: This is a known limitation, not desired behaviour: we refuse to activate a
-  //  subscription inside its own `deactivate()`. It's the same when `deactivate()` is
-  //  called right after `activate()`, because `activate()` has deactivated the owner.
+  // We refuse to activate a subscription inside its own `deactivate()`. It's the same when
+  // `deactivate()` is called right after `activate()`, because `activate()` has deactivated
+  // the owner.
+  // #Note: The subscription ends up inactive under an active owner. We accept this
+  //  limitation, because we don't support re-activation inside `deactivate()`.
   itInBothRemovalModes("[known limitation] activate() deactivates the owner, and the resulting deactivate() activates it again") {
     val owner = makeDynamicOwner()
     owner.activate()
@@ -1459,7 +1461,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     assertUnhandledErrors(deactivatingMessage)
     log.assertEvents("activate", "deactivate")
     assertActive(owner)
-    assert(sub.activationState == ActivationState.Inactive) // should be Active
+    assert(sub.activationState == ActivationState.Inactive)
 
     withClue("works again after its owner is re-activated:") {
       owner.deactivate()
@@ -2398,9 +2400,7 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     }
   }
 
-  // #TODO[Bug] This fails because of a known bug, see the scaladoc of `setOwner`, and the
-  //  "[known bug]" tests above, which pin the current behaviour.
-  ignore("clearOwner from inside deactivate(), while its owner is being cleared, does not fail") {
+  it("clearOwner from inside deactivate(), while its owner is being cleared, is refused") {
     val owner1 = makeDynamicOwner()
     owner1.activate()
 
@@ -2409,7 +2409,8 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     t.assertEvents("activate")
 
     withClue("clear:") {
-      t.sub.clearOwner()
+      t.sub.clearOwner() // The outer call works as usual
+      assertUnhandledErrors(ownerChangeInProgressMessage)
       t.assertEvents("deactivate")
       assert(!t.isActive)
       assert(!t.sub.hasOwner)
