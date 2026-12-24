@@ -2,13 +2,13 @@ package com.raquo.airstream.javaflow
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.EventStream
-import com.raquo.airstream.fixtures.{Effect, Log, TestableOwner}
+import com.raquo.airstream.fixtures.{Effect, ExpectedError, FailOnUnhandledErrors, Log, TestableOwner}
 import com.raquo.airstream.ownership.{Owner, Subscription}
 
 import java.util.concurrent.Flow
 import scala.collection.mutable
 
-class FlowPublisherStreamSpec extends UnitSpec {
+class FlowPublisherStreamSpec extends UnitSpec with FailOnUnhandledErrors {
 
   class RangePublisher(range: Range) extends Flow.Publisher[Int] {
     def subscribe(subscriber: Flow.Subscriber[? >: Int]): Unit = {
@@ -86,5 +86,37 @@ class FlowPublisherStreamSpec extends UnitSpec {
 
     sub3.kill()
     assert(log.flush() == "cancel-3")
+  }
+
+  it("error thrown by cancel() is sent to unhandled, and the stream can start again") {
+    implicit val owner: Owner = new TestableOwner
+    val log = new Log
+    val subscribers = mutable.Buffer[Flow.Subscriber[? >: Int]]()
+    val stream: EventStream[Int] = EventStream.fromPublisher(new Flow.Publisher[Int] {
+      def subscribe(subscriber: Flow.Subscriber[? >: Int]): Unit = {
+        subscribers += subscriber
+        val index = subscribers.size
+        log += s"subscribe-$index"
+        subscriber.onSubscribe(new Flow.Subscription {
+          def request(n: Long): Unit = log += s"request-$index"
+          def cancel(): Unit = {
+            log += s"cancel-$index"
+            throw ExpectedError(s"cancel-$index-error")
+          }
+        })
+      }
+    })
+
+    for (index <- 1 to 2) {
+      val sub = stream.foreach(v => log += s"obs$index: $v")
+      assert(log.flush() == s"subscribe-$index, request-$index")
+
+      subscribers(index - 1).onNext(index)
+      assert(log.flush() == s"obs$index: $index")
+
+      sub.kill()
+      assert(log.flush() == s"cancel-$index")
+      assertUnhandledErrors(s"cancel-$index-error")
+    }
   }
 }

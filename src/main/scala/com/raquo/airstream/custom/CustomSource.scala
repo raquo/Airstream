@@ -1,6 +1,6 @@
 package com.raquo.airstream.custom
 
-import com.raquo.airstream.core.{Transaction, WritableObservable}
+import com.raquo.airstream.core.{AirstreamError, Transaction, WritableObservable}
 import com.raquo.airstream.custom.CustomSource._
 
 import scala.util.Try
@@ -42,7 +42,13 @@ trait CustomSource[A] extends WritableObservable[A] {
   }
 
   override protected def onStop(): Unit = {
-    config.onStop()
+    // Must catch errors here, because the caller likely has more to do after this,
+    // e.g. stop other sources, or send the current event to other observers.
+    try {
+      config.onStop()
+    } catch {
+      case err: Throwable => AirstreamError.sendUnhandledError(err)
+    }
     super.onStop()
   }
 }

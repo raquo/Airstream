@@ -444,7 +444,9 @@ with DynamicImportStreamObjectOps // Provides `dynamicImport` method (Scala 3 on
     * after some delay, to check if the signal is still started, e.g. if
     * you don't want to update the signal's value if the signal is stopped.
     *
-    * @param stop MUST NOT THROW!
+    * @param stop Note: Should not throw. If it does, the error is reported to
+    *             [[AirstreamError.sendUnhandledError]], and the stream is still
+    *             considered stopped.
     */
   def fromCustomSource[A](
     shouldStart: StartIndex => Boolean = _ => true,
