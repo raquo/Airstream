@@ -2,6 +2,7 @@ package com.raquo.airstream.combine
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.Observer
+import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
 import com.raquo.airstream.state.Var
 
@@ -148,5 +149,46 @@ class SampleCombineSignal2Spec extends UnitSpec {
 
     calculations.clear()
     effects.clear()
+  }
+
+  // Ideally, `combined` would start with (20, 200). But when it starts, `sampled` didn't get
+  // the event yet, and can't know that it's coming. We could look for a newer value in the
+  // parents of `sampled`, but that can't work in general, e.g. streams have no current value.
+  // We also don't want to emit (20, 200) later, because `combined` should only emit when
+  // `sampling` does.
+  it("[known limitation] starts with an outdated value if the sampled signal didn't get the current event yet") {
+
+    implicit val testOwner: TestableOwner = new TestableOwner
+
+    val effects = mutable.Buffer[Effect[(Int, Int)]]()
+
+    val bus = new EventBus[Int]
+    val source = bus.events.startWith(1)
+    val sampling = source.map(_ * 10)
+    val sampled = source.map(_ * 100)
+    val combined = sampling.withCurrentValueOf(sampled)
+
+    source.foreach { v =>
+      if (v == 2) combined.addObserver(Effect.logObserver("combined", effects))
+    }
+    sampled.foreach(_ => ())
+
+    // --
+
+    bus.emit(2)
+
+    // `sampled` is updated to 200 after this, but that does not trigger an update
+    effects shouldBe mutable.Buffer(
+      Effect("combined", (20, 100))
+    )
+    effects.clear()
+
+    // --
+
+    bus.emit(3)
+
+    effects shouldBe mutable.Buffer(
+      Effect("combined", (30, 300))
+    )
   }
 }
