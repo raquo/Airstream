@@ -22,22 +22,26 @@ class DistinctStream[A](
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
   /** If this is empty, the next value is always distinct.
-    * Note: we may clear this out as needed (see below),
-    * so we can't use it as a "hasEmittedEvents" flag.
+    *  - Note: we may clear this out as needed (see below),
+    *    so we can't use it as a "hasEmittedEvents" flag.
+    *  - Note: skipped values are not remembered, since we
+    *    never emitted them.
     */
-  private var maybeLastSeenValue: js.UndefOr[Try[A]] = js.undefined
+  private var maybeLastEmittedValue: js.UndefOr[Try[A]] = js.undefined
 
   override protected def onTry(nextValue: Try[A], transaction: Transaction): Unit = {
     var nextTry = nextValue
     val isDistinct = try {
-      val isDistinct = maybeLastSeenValue.forall(!isSame(_, nextValue))
-      maybeLastSeenValue = nextValue
+      val isDistinct = maybeLastEmittedValue.forall(!isSame(_, nextValue))
+      if (isDistinct) {
+        maybeLastEmittedValue = nextValue
+      }
       isDistinct
     } catch {
       case err: Throwable =>
         // Don't compare the next value to anything, otherwise `isSame` could
         // keep throwing on every event, and this stream would get stuck.
-        maybeLastSeenValue = js.undefined
+        maybeLastEmittedValue = js.undefined
         nextTry = Failure(err)
         true
     }
@@ -48,7 +52,7 @@ class DistinctStream[A](
 
   override protected def onStop(): Unit = {
     if (resetOnStop) {
-      maybeLastSeenValue = js.undefined
+      maybeLastEmittedValue = js.undefined
     }
     super.onStop()
   }
