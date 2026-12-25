@@ -1,11 +1,11 @@
 package com.raquo.airstream.state
 
-import com.raquo.airstream.common.SingleParentSignal
-import com.raquo.airstream.core.{Protected, Signal, Transaction}
+import com.raquo.airstream.common.SignalWithSignalParent
+import com.raquo.airstream.core.Signal
 import com.raquo.airstream.debug.{Debugger, DebuggerSignal}
 import com.raquo.airstream.distinct.DistinctSignal
 import com.raquo.airstream.map.MapSignal
-import com.raquo.airstream.scan.ScanLeftSignal
+import com.raquo.airstream.scan.ScanLeftSignalFromSignal
 
 import scala.util.Try
 
@@ -19,41 +19,33 @@ import scala.util.Try
   * that it should work fine. we may change the naming and structure of
   * this class when we implement settle on a long term strategy for
   * peekNow / pullNow https://github.com/raquo/Laminar/issues/130
+  *
+  * If the parent has updated, reading this signal's value also updates it. If this signal
+  * has observers, they get the new value a bit later, when the parent's event gets here.
+  * See `pullFromParent` in [[SignalWithSignalParent]].
   */
 trait LazyStrictSignal[I, O]
 extends WritableStrictSignal[O]
-with SingleParentSignal[I, O] {
+with SignalWithSignalParent[I, O] {
 
   protected val displayNameSuffix: String
-
-  override protected val parent: Signal[I]
 
   protected def parentDisplayName: String = parent.displayName
 
   override protected def defaultDisplayName: String = parentDisplayName + displayNameSuffix + s"@${hashCode()}"
 
-  override def tryNow(): Try[O] = {
+  // This is `final` because observers get `maybeLastSeenCurrentValue`, not `tryNow()`,
+  // so if you override this, they could get a different value.
+  final override def tryNow(): Try[O] = {
     // dom.console.log(s"> ${this} > tryNow")
-    if (parent.isInstanceOf[LazyStrictSignal[?, ?]]) {
-      // LazyStrictSignal-s are lazy, so if we want to actively pull a fresh value
-      // from a LazyStrictSignal that depends on another LazyStrictSignal, we need
-      // to force-evaluate the current value of that parent signal.
-      // We need to do this recursively until we reach a (typically) StrictSignal
-      // parent, then we can check if that strict parent has updated since we last
-      // checked, and if that's the case, we can pull its value down this chain.
-      // And once we force-evaluate the parent signal's value,
-      // `peekWhetherParentHasUpdated` will return true if the parent has updated.
-      // All this is assuming no observers on any of the signals involved.
-      parent.tryNow()
-    }
-    if (peekWhetherParentHasUpdated().contains(true)) {
-      updateCurrentValueFromParent(
-        currentValueFromParent(),
-        Protected.lastUpdateId(parent)
-      )
-    }
-    // #Note: this can be different from the value that we passed to
-    //  `updateCurrentValueFromParent`, see its override in `DistinctSignal`.
+    // LazyStrictSignal-s are lazy, so if we want to actively pull a fresh value
+    // from a LazyStrictSignal that depends on another LazyStrictSignal, we need
+    // to force-evaluate the current value of that parent signal.
+    // Calling `tryNow()` on the parent does this recursively until we reach a
+    // (typically) StrictSignal parent, then we can check if that strict parent has
+    // updated since we last checked, and if that's the case, we can pull its value
+    // down this chain.
+    pullFromParent(parent.tryNow())
     super.tryNow()
   }
 }
@@ -83,26 +75,14 @@ object LazyStrictSignal {
     def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
-    new LazyStrictSignal[I, O] {
-
-      override protected val topoRank: Int = Protected.topoRank(parentSignal) + 1
-
-      override protected val parent: Signal[I] = parentSignal
+    new MapSignal[I, O](parentSignal, project, recover = None)
+      with LazyStrictSignal[I, O] {
 
       override protected def parentDisplayName: String = _pdn
 
       override protected val displayNameSuffix: String = _dns
 
       override protected def displayClassName: String = s"LazyStrictSignal{}"
-
-      override protected def onTry(nextParentValue: Try[I], transaction: Transaction): Unit = {
-        super.onTry(nextParentValue, transaction)
-        fireTry(nextParentValue.map(project), transaction)
-      }
-
-      override protected def currentValueFromParent(): Try[O] = {
-        parent.tryNow().map(project)
-      }
     }
   }
 
@@ -158,9 +138,9 @@ object LazyStrictSignal {
     def _pdn: String = parentDisplayName // def, not val: the parent may be renamed later
     val _dns = displayNameSuffix
 
-    new ScanLeftSignal(
+    new ScanLeftSignalFromSignal(
       parent = parentSignal,
-      makeInitialValue = () => makeInitial(parentSignal.tryNow()),
+      makeInitial = makeInitial,
       fn = combine,
       resumeOnError = resumeOnError,
     ) with LazyStrictSignal[A, B] {

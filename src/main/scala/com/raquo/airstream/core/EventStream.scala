@@ -13,7 +13,7 @@ import com.raquo.airstream.extensions._
 import com.raquo.airstream.javaflow.FlowPublisherStream
 import com.raquo.airstream.map.{MapOps, MapStream}
 import com.raquo.airstream.misc._
-import com.raquo.airstream.scan.{ScanLeftSignal, ScanLeftStreamOps}
+import com.raquo.airstream.scan.{ScanLeftSignalFromStream, ScanLeftStreamOps}
 import com.raquo.airstream.split.SplittableOneStream
 import com.raquo.airstream.status.{AsyncStatusObservable, Status}
 import com.raquo.airstream.timing._
@@ -282,7 +282,7 @@ with DynamicImportStreamOps[A] // dynamicImport (Scala 3 only)
   )(
     combine: (Try[B], Try[A]) => Try[B],
   ): Signal[B] = {
-    new ScanLeftSignal(
+    new ScanLeftSignalFromStream(
       parent = this,
       makeInitialValue = () => initial,
       fn = combine,

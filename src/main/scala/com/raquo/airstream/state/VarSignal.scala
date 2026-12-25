@@ -29,7 +29,7 @@ private[state] class VarSignal[A] private[state] (
     fireTry(nextValue, transaction)
   }
 
-  override protected def currentValueFromParent(): Try[A] = tryNow() // noop
+  override protected def initialValueFromParent(): Try[A] = tryNow() // noop
 
   override protected def onWillStart(): Unit = () // noop
 

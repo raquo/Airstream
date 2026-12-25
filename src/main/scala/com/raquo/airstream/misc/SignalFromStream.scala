@@ -1,7 +1,7 @@
 package com.raquo.airstream.misc
 
-import com.raquo.airstream.common.SingleParentSignal
-import com.raquo.airstream.core.{EventStream, Protected, Transaction}
+import com.raquo.airstream.common.SignalWithStreamParent
+import com.raquo.airstream.core.{EventStream, Protected}
 
 import scala.scalajs.js
 import scala.util.Try
@@ -10,7 +10,7 @@ class SignalFromStream[A](
   override protected val parent: EventStream[A],
   pullInitialValue: => Try[A],
   cacheInitialValue: Boolean
-) extends SingleParentSignal[A, A] {
+) extends SignalWithStreamParent[A, A] {
 
   private var hasEmittedEvents = false
 
@@ -19,14 +19,14 @@ class SignalFromStream[A](
   // #Note: this overrides the default implementation
   override protected def onWillStart(): Unit = {
     Protected.maybeWillStart(parent)
-    maybeCurrentValueFromParent.foreach(setCurrentValue)
+    maybeInitialValue.foreach(setCurrentValue)
   }
 
-  override protected def currentValueFromParent(): Try[A] = {
-    maybeCurrentValueFromParent.getOrElse(tryNow())
+  override protected def initialValueFromParent(): Try[A] = {
+    maybeInitialValue.getOrElse(tryNow())
   }
 
-  private def maybeCurrentValueFromParent: js.UndefOr[Try[A]] = {
+  private def maybeInitialValue: js.UndefOr[Try[A]] = {
     // #Note See also SplitChildSignal and CustomSignalSource for similar logic
     // #Note This can be called from inside tryNow(), so make sure to avoid an infinite loop
     if (maybeLastSeenCurrentValue.isEmpty) {
@@ -42,9 +42,8 @@ class SignalFromStream[A](
     }
   }
 
-  override protected def onTry(nextParentValue: Try[A], transaction: Transaction): Unit = {
+  override protected def nextValueFromParent(parentValue: Try[A]): js.UndefOr[Try[A]] = {
     hasEmittedEvents = true
-    super.onTry(nextParentValue, transaction)
-    fireTry(nextParentValue, transaction)
+    parentValue
   }
 }

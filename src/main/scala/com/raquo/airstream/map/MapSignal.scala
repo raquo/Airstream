@@ -1,9 +1,10 @@
 package com.raquo.airstream.map
 
-import com.raquo.airstream.common.SingleParentSignal
-import com.raquo.airstream.core.{Protected, Signal, Transaction}
+import com.raquo.airstream.common.SignalWithSignalParent
+import com.raquo.airstream.core.{Protected, Signal}
 import com.raquo.airstream.core.AirstreamError.{ErrorHandlingError, InitialValueError}
 
+import scala.scalajs.js
 import scala.util.{Failure, Success, Try}
 
 // @TODO[Elegance] Is this right that we shoved .recover into Map observables? Maybe it deserves its own class? But it's so many classes...
@@ -23,70 +24,50 @@ class MapSignal[I, O](
   protected val parent: Signal[I],
   protected val project: I => O,
   protected val recover: Option[PartialFunction[Throwable, Option[O]]]
-) extends SingleParentSignal[I, O] {
+) extends SignalWithSignalParent[I, O] {
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
-  override protected def onTry(nextParentValue: Try[I], transaction: Transaction): Unit = {
-    super.onTry(nextParentValue, transaction)
-    nextParentValue.fold(
-      nextError =>
-        recover.fold(
-          // if no `recover` specified, fire original error
-          fireError(nextError, transaction)
-        ) { pf =>
-          Try(pf.lift(nextError)).fold(
-            pfError => {
-              // if recover throws error, fire wrapped error
-              fireError(ErrorHandlingError(error = pfError, cause = nextError), transaction)
-            },
-            _.fold({
-              // If recover was not applicable, fire original error
-              fireError(nextError, transaction)
-            }) { nextValueOpt =>
-              // If recover was applicable and resulted in a new value, fire that value
-              nextValueOpt.foreach(fireValue(_, transaction))
-            }
-          )
-        },
-      _ => fireTry(nextParentValue.map(project), transaction)
-    )
+  override protected def valueFromParent(parentValue: Try[I]): Try[O] = {
+    projectOrRecover(parentValue).getOrElse {
+      // `recover` ignored the parent's error, but there is no previous value to keep,
+      // because this is the initial value, so we're forced to use the original error.
+      Failure(InitialValueError(error = parentValue.failed.get))
+    }
   }
 
-  override protected def currentValueFromParent(): Try[O] = {
-    val originalValue = parent.tryNow().map(project)
+  override protected def nextValueFromParent(
+    lastSeenCurrentValue: Try[O],
+    parentValue: Try[I]
+  ): js.UndefOr[Try[O]] = {
+    projectOrRecover(parentValue)
+  }
 
-    originalValue.fold(
-      // if no `recover` specified, keep original error
-      nextError =>
-        recover.fold(
-          // If no `recover` specified, use original error
-          originalValue
-        ) { pf =>
-          Try(pf.lift(nextError)).fold(
-            pfError => {
-              // if recover throws error, save wrapped error
-              Failure(ErrorHandlingError(error = pfError, cause = nextError))
-            },
-            _.fold({
-              // If recover was not applicable, keep original value
-              originalValue
-            }) { nextValueOpt =>
-              // @TODO[Test] Verify this
-              // If recover was applicable and resulted in Some(value), use that.
-              // If None, we want to keep the signal's previous value (maybeLastSeenCurrentValue),
-              // but if that's not available (because we're currently evaluating Signal's initial value),
-              // then we're forced to use the original error because we can't "skip" initial value.
-              // #TODO[Integrity,API] – this is like having `filter` on signals, but in the error channel
-              nextValueOpt.fold(
-                maybeLastSeenCurrentValue.getOrElse(Failure(InitialValueError(error = nextError)))
-              )(
-                Success(_)
-              )
-            }
-          )
-        },
-      _ => originalValue
-    )
+  /** Returns `undefined` if `recover` ignored the parent's error.
+    *
+    * #TODO[Integrity,API] – this is like having `filter` on signals, but in the error channel
+    */
+  private def projectOrRecover(parentValue: Try[I]): js.UndefOr[Try[O]] = {
+    val nextValue = parentValue.map(project)
+    (parentValue, recover) match {
+      case (Failure(nextError), Some(pf)) =>
+        Try(pf.lift(nextError)) match {
+          case Success(Some(Some(recoveredValue))) =>
+            // If recover was applicable and resulted in a new value, use that value
+            Success(recoveredValue)
+          case Success(Some(None)) =>
+            // If recover was applicable and resulted in None, keep the signal's previous value.
+            js.undefined
+          case Success(None) =>
+            // If recover was not applicable, use original error
+            nextValue
+          case Failure(pfError) =>
+            // If recover throws error, use wrapped error
+            Failure(ErrorHandlingError(error = pfError, cause = nextError))
+        }
+      case _ =>
+        // If parent has no error, or no `recover` specified, use the mapped value / original error
+        nextValue
+    }
   }
 }

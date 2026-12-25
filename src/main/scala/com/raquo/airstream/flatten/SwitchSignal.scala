@@ -35,7 +35,7 @@ class SwitchSignal[A](
   )
 
   // #Note this is only used when getting the initial value of this signal
-  override protected def currentValueFromParent(): Try[A] = {
+  override protected def initialValueFromParent(): Try[A] = {
     parent.tryNow().flatMap(_.tryNow())
   }
 

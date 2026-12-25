@@ -50,8 +50,11 @@ trait WritableObservable[A] extends Observable[A] {
   /** Note: This is enforced to be a Set outside of the type system #performance */
   protected val internalObservers: ObserverList[InternalObserver[A]] = new ObserverList(JsArray())
 
-  /** Set to true after onWillStart finishes, and until onStop is called. It's set to false all other times.
-    * We need this to prevent onWillStart from running twice in weird cases (we have a test for that).
+  /** Set to true after onWillStart finishes (or if we start without calling it),
+    * and until onStop is called. It's set to false all other times.
+    *
+    * We need this to prevent onWillStart from running twice in weird cases
+    * (we have a test for that).
     */
   protected var willStartDone: Boolean = false
 
@@ -118,6 +121,11 @@ trait WritableObservable[A] extends Observable[A] {
     val isStarting = numAllObservers == 1
     if (isStarting) {
       // We've just added first observer
+      // `willStartDone` is normally already true here. But if our last observer was removed
+      // while this one was being added, we start without calling `onWillStart`. We must not
+      // call it later, while we're running, because it's only for starting. For example, it
+      // could make a signal skip an event that is already on its way to it.
+      willStartDone = true
       onStart()
     }
   }

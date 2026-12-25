@@ -1,6 +1,6 @@
 package com.raquo.airstream.split
 
-import com.raquo.airstream.common.SingleParentSignal
+import com.raquo.airstream.common.SignalWithStreamParent
 import com.raquo.airstream.core.{Protected, Transaction}
 import com.raquo.airstream.state.WritableStrictSignal
 import com.raquo.airstream.timing.SyncDelayStream
@@ -45,11 +45,15 @@ private[airstream] class SplitChildSignal[K, M[_], A](
 )
 extends KeyedStrictSignal[K, A]
 with WritableStrictSignal[A]
-with SingleParentSignal[M[A], A] {
+with SignalWithStreamParent[M[A], A] {
 
   private var maybeInitialTransaction: js.UndefOr[Transaction] = Transaction.currentTransaction()
 
   private var droppedDuplicateEvent: Boolean = false
+
+  // This is about the real parent signal, not our `parent` stream. `-1` means that we've
+  // never synced up with it, see the same variable in SignalWithSignalParent.
+  private var _parentLastUpdateId: Int = -1
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
@@ -62,7 +66,7 @@ with SingleParentSignal[M[A], A] {
 
     maybeInitialValue.foreach {
       case (nextValue, nextParentLastUpdateId) =>
-        // Sync to parent signal. This is similar to standard SingleParentSignal logic,
+        // Sync to parent signal. This is similar to standard SignalWithSignalParent logic,
         // except `val parent` is a special timing stream, not the real parent signal,
         // so we need to get the parent's value and lastUpdateId in a special manner.
         if (nextParentLastUpdateId != _parentLastUpdateId) {
@@ -70,20 +74,14 @@ with SingleParentSignal[M[A], A] {
           // the parent has updated while this signal was stopped.
           // Note that there is no deduplication at this stage. The typical distinctCompose
           // filtering is applied LATER, on top of this child signal's output.
-          updateCurrentValueFromParent(Success(nextValue), nextParentLastUpdateId)
+          setCurrentValue(Success(nextValue))
+          _parentLastUpdateId = nextParentLastUpdateId
+          initialValue = None // No longer needed regardless of what `nextValue` is – clear it from memory
         }
     }
   }
 
-  override protected def updateCurrentValueFromParent(
-    nextValue: Try[A],
-    nextParentLastUpdateId: Int
-  ): Unit = {
-    super.updateCurrentValueFromParent(nextValue, nextParentLastUpdateId)
-    initialValue = None // No longer needed regardless of what `nextValue` is – clear it from memory
-  }
-
-  override protected def currentValueFromParent(): Try[A] = {
+  override protected def initialValueFromParent(): Try[A] = {
     pullValueFromParent()
       .map(t => Success(t._1))
       .getOrElse(tryNow()) // #Note: Be careful to avoid infinite loop here
@@ -108,20 +106,24 @@ with SingleParentSignal[M[A], A] {
     getMemoizedValue().orElse(initialValue)
   }
 
-  override protected def onTry(nextParentValue: Try[M[A]], transaction: Transaction): Unit = {
-    getMemoizedValue().foreach { case (freshMemoizedInput, lastParentUpdateId) =>
-      _parentLastUpdateId = lastParentUpdateId
-      // #Note I do think we want to compare both `None` and `Some` cases of maybeTransaction.
-      //  I'm not sure if None is possible, but if it is, this is probably the right thing to do.
-      //  I think None might be possible when evaluating this signal's initial value when starting it
-      if (!droppedDuplicateEvent && maybeInitialTransaction == Transaction.currentTransaction()) {
-        // dom.console.log(s">>>>> ${this} DROPPED EVENT ${freshMemoizedInput}, TRX IS ${maybeInitialTransaction}")
-        maybeInitialTransaction = js.undefined
-        droppedDuplicateEvent = true
-      } else {
-        // hasEmittedEvents = true
-        fireTry(Success(freshMemoizedInput), transaction)
-      }
+  override protected def nextValueFromParent(parentValue: Try[M[A]]): js.UndefOr[Try[A]] = {
+    getMemoizedValue() match {
+      case Some((freshMemoizedInput, lastParentUpdateId)) =>
+        _parentLastUpdateId = lastParentUpdateId
+        // #Note I do think we want to compare both `None` and `Some` cases of maybeTransaction.
+        //  I'm not sure if None is possible, but if it is, this is probably the right thing to do.
+        //  I think None might be possible when evaluating this signal's initial value when starting it
+        if (!droppedDuplicateEvent && maybeInitialTransaction == Transaction.currentTransaction()) {
+          // dom.console.log(s">>>>> ${this} DROPPED EVENT ${freshMemoizedInput}, TRX IS ${maybeInitialTransaction}")
+          maybeInitialTransaction = js.undefined
+          droppedDuplicateEvent = true
+          js.undefined
+        } else {
+          // hasEmittedEvents = true
+          Success(freshMemoizedInput)
+        }
+      case None =>
+        js.undefined
     }
   }
 

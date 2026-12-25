@@ -24,7 +24,7 @@ class Val[A](constantValue: Try[A]) extends WritableSignal[A] with StrictSignal[
   /** Value never changes, so we can use a simplified implementation */
   override def tryNow(): Try[A] = constantValue
 
-  override protected def currentValueFromParent(): Try[A] = constantValue
+  override protected def initialValueFromParent(): Try[A] = constantValue
 
   override protected def onWillStart(): Unit = () // noop
 }

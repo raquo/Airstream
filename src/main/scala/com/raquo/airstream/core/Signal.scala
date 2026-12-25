@@ -13,7 +13,7 @@ import com.raquo.airstream.extensions._
 import com.raquo.airstream.map.{MapOps, MapSignal}
 import com.raquo.airstream.misc.StreamFromSignal
 import com.raquo.airstream.ownership.Owner
-import com.raquo.airstream.scan.{ScanLeftSignal, ScanLeftSignalOps}
+import com.raquo.airstream.scan.{ScanLeftSignalFromSignal, ScanLeftSignalOps}
 import com.raquo.airstream.state.{ObservedSignal, OwnedSignal, Val}
 import com.raquo.airstream.timing.JsPromiseSignal
 import com.raquo.ew.JsArray
@@ -175,9 +175,9 @@ with DynamicImportSignalOps[A] // dynamicImport (Scala 3 only)
   )(
     combine: (Try[B], Try[A]) => Try[B],
   ): Signal[B] = {
-    new ScanLeftSignal(
+    new ScanLeftSignalFromSignal(
       parent = this,
-      makeInitialValue = () => makeInitial(tryNow()),
+      makeInitial = makeInitial,
       fn = combine,
       resumeOnError = resumeOnError,
     )
@@ -221,15 +221,15 @@ with DynamicImportSignalOps[A] // dynamicImport (Scala 3 only)
     super.onStart()
   }
 
-  /** Recalculate the signal's current value. Typically this asks the parent signal
+  /** Calculate the signal's initial value. Typically this asks the parent signal
     * for its current value, and does the math from there, according to the particular
     * signal's logic (e.g. MapSignal would apply the `project` function).
     *
-    * This method is used to calculate the signal's initial value, but also to
-    * recalculate this signal's value, to re-sync it with the parent, when this signal
-    * is restarted after being stopped. See https://github.com/raquo/Airstream/issues/43
+    * This is only called while the signal has no value yet. When the signal is restarted
+    * after being stopped, it re-syncs its value with the parent in `onWillStart`.
+    * See https://github.com/raquo/Airstream/issues/43
     */
-  protected def currentValueFromParent(): Try[A]
+  protected def initialValueFromParent(): Try[A]
 
   // @TODO[API] Use pattern match instead when isInstanceOf performance is fixed: https://github.com/scala-js/scala-js/issues/3815
   override protected def onAddedExternalObserver(observer: Observer[A]): Unit = {

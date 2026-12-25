@@ -22,11 +22,11 @@ trait DebugSignalOps[+Self[+_] <: Signal[?], +A]
 extends DebugOps[Self, A] {
   this: Named =>
 
-  /** Execute fn when signal is evaluating its `currentValueFromParent`.
-    * This is typically triggered when getting a LazyStrictSignal's .now(), or
-    * evaluating signal's initial value onStart, as well as on subsequent
+  /** Execute fn when a stopped signal gets its value from the parent.
+    * This is typically triggered when getting a stopped LazyStrictSignal's .now(),
+    * or evaluating signal's initial value onStart, as well as on subsequent
     * re-starts when the signal is syncing its value to the parent's new
-    * current value.
+    * current value. Updates of a running signal don't trigger this.
     */
   def debugSpyEvalFromParent(onEvalFromParent: Try[A] => Unit): Self[A] = {
     debugSpyAll(onEvalFromParent = onEvalFromParent)

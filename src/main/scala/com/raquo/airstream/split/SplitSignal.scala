@@ -1,6 +1,6 @@
 package com.raquo.airstream.split
 
-import com.raquo.airstream.common.{InternalTryObserver, SingleParentSignal}
+import com.raquo.airstream.common.{InternalTryObserver, SignalWithSignalParent}
 import com.raquo.airstream.core.{AirstreamError, Protected, Signal, Transaction}
 import com.raquo.airstream.distinct.DistinctOps
 import com.raquo.airstream.distinct.DistinctOps.DistinctOp
@@ -34,13 +34,15 @@ class SplitSignal[M[_], Input, Output, Key](
   project: KeyedStrictSignal[Key, Input] => Output,
   splittable: Splittable[M],
   duplicateKeysConfig: DuplicateKeysConfig = DuplicateKeysConfig.default,
-) extends SingleParentSignal[M[Input], M[Output]] {
+) extends SignalWithSignalParent[M[Input], M[Output]] {
 
   private val distinctF = distinctOp(new DistinctOps.Ops[Input])
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
-  override protected def currentValueFromParent(): Try[M[Output]] = parent.tryNow().map(memoizedProject)
+  override protected def valueFromParent(parentValue: Try[M[Input]]): Try[M[Output]] = {
+    parentValue.map(memoizedProject)
+  }
 
   // #TODO[Performance]
   //  - If we don't need Scala semantics for keys, then we can use JS map,
@@ -51,14 +53,6 @@ class SplitSignal[M[_], Input, Output, Key](
   //    in memoization, and how much we'll gain from switching to JS Maps.
   /** key -> (inputValue, inputSignal, outputValue, lastParentUpdateId) */
   private val memoized: mutable.Map[Key, (Input, Signal[Input], Output, Int)] = mutable.Map.empty
-
-  override protected def onTry(nextParentValue: Try[M[Input]], transaction: Transaction): Unit = {
-    super.onTry(nextParentValue, transaction)
-    nextParentValue.fold(
-      nextError => fireError(nextError, transaction),
-      nextEvent => fireValue(memoizedProject(nextEvent), transaction)
-    )
-  }
 
   private val sharedDelayedParent = new SyncDelayStream(parent, after = this)
 
@@ -152,7 +146,7 @@ class SplitSignal[M[_], Input, Output, Key](
                         //  – I am not sure if setting up an actual dependency (w/ observer)
                         //    is a good idea. I tried making sharedDelayedParent depend
                         //    on SplitSignal in addition to `parent`, but that produces weird results.
-                        currentValueFromParent() // pull fresh data
+                        valueFromParent(parent.tryNow()) // pull fresh data into `memoized`
                         memoized.get(memoizedKey) // read the latest data
                       } else {
                         maybeMemoizedValue

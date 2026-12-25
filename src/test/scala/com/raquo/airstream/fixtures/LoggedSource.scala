@@ -1,9 +1,9 @@
 package com.raquo.airstream.fixtures
 
-import com.raquo.airstream.core.{EventStream, Observable, Signal}
+import com.raquo.airstream.core.{EventStream, Observable, Observer, Signal}
 
 import scala.collection.mutable
-import scala.util.Success
+import scala.util.{Success, Try}
 
 /** For checking the exact order of events, starts and stops. */
 class Log {
@@ -18,6 +18,16 @@ class Log {
     entries.clear()
     result
   }
+
+  /** Logs every value as "name: value", and every error as "name: ERR message" */
+  def observer[A](name: String): Observer[A] = {
+    Observer.fromTry { case value => this += s"$name: ${Log.show(value)}" }
+  }
+}
+
+object Log {
+
+  def show(value: Try[Any]): String = value.fold(err => s"ERR ${err.getMessage}", _.toString)
 }
 
 /** Custom source that logs its starts and stops, with their startIndex. */

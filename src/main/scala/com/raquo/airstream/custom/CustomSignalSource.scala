@@ -23,7 +23,7 @@ class CustomSignalSource[A](
     () => isStarted
   )
 
-  override protected def currentValueFromParent(): Try[A] = getInitialValue
+  override protected def initialValueFromParent(): Try[A] = getInitialValue
 }
 
 object CustomSignalSource {

@@ -78,9 +78,9 @@ class BimapVarSpec extends UnitSpec with BeforeAndAfter {
 
     // #TODO[API] err_x2 is not sent to unhandled errors, even though
     //  we may expect it to. This is because it's usually done in
-    //  `fireTry`, whereas we're updating the derived signal using
-    //  the pull (`updateCurrentValueFromParent`) mechanism, so
-    //  `fireTry` is never called. Not yet sure if it's possible to
+    //  `notifyObservers`, whereas we're updating the derived signal
+    //  using the pull (`pullFromParent`) mechanism, so
+    //  `notifyObservers` is never called. Not yet sure if it's possible to
     //  improve on this. Same issue would apply to other lazy derived
     //  vars as well.
 

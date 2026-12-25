@@ -58,5 +58,5 @@ class SampleCombineSignalN[A, Out](
     CombineObservable.jsArrayCombinator(values, combinator)
   }
 
-  override protected def currentValueFromParent(): Try[Out] = combinedValue
+  override protected def currentValueFromParents(): Try[Out] = combinedValue
 }

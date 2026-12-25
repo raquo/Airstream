@@ -479,7 +479,7 @@ class ScanLeftOriginalSpec extends UnitSpec {
     calculations.clear()
     effects.clear()
 
-    // Test the `currentValueFromParent` path below:
+    // Test the restart path below:
 
     // --
 
@@ -557,7 +557,7 @@ class ScanLeftOriginalSpec extends UnitSpec {
     var initialIx = 0
 
     // Like scanLeft(initial)(...), but `initial` throws
-    val signal = new ScanLeftSignal[Int, String, EventStream[Int]](
+    val signal = new ScanLeftSignalFromStream[Int, String](
       parent = bus.events,
       makeInitialValue = () => {
         initialIx += 1
@@ -696,7 +696,7 @@ class ScanLeftOriginalSpec extends UnitSpec {
 
     // --
 
-    // Test the `currentValueFromParent` path below:
+    // Test the restart path below:
 
     sub1.kill()
 

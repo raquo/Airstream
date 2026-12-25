@@ -23,9 +23,7 @@ trait WritableSignal[A] extends Signal[A] with WritableObservable[A] {
 
   // #Warning: be very careful when overriding tryNow. The returned value must
   //  conceptually match maybeLastSeenCurrentValue, as we can sometimes use
-  //  the latter instead of calling tryNow, e.g. we do this in DistinctSignal
-  //  to avoid infinite loop between tryNow and currentValueFromParent when
-  //  mixing DistinctSignal with LazyStrictSignal in one class instance.
+  //  the latter instead of calling tryNow, e.g. we do this in DistinctSignal.
   /** Note: Initial value is only evaluated if/when needed (when there are observers) */
   override protected[airstream] def tryNow(): Try[A] = {
     // dom.console.log(s"> ${this} > tryNow (maybeLastSeenCurrentValue = ${maybeLastSeenCurrentValue})")
@@ -40,7 +38,7 @@ trait WritableSignal[A] extends Signal[A] with WritableObservable[A] {
       //    if this change would really be ok.
       // dom.console.log(s"${this} -> eval current value from tryNow")
       _lastUpdateId = Signal.nextUpdateId()
-      val nextValue = currentValueFromParent()
+      val nextValue = initialValueFromParent()
       setCurrentValue(nextValue)
       nextValue
     }
@@ -54,11 +52,20 @@ trait WritableSignal[A] extends Signal[A] with WritableObservable[A] {
     fireTry(Failure(nextError), transaction)
   }
 
-  override protected def fireTry(nextValue: Try[A], transaction: Transaction): Unit = {
+  /** Save the new value, and send it to all observers.
+    *
+    * This is `final` because it's not called for every event: signals that have already
+    * saved the value only call [[notifyObservers]]. To react to every event, override that.
+    */
+  final override protected def fireTry(nextValue: Try[A], transaction: Transaction): Unit = {
     // dom.console.log(s"> $this > FIRE > $nextValue")
 
     setCurrentValue(nextValue)
+    notifyObservers(nextValue, transaction)
+  }
 
+  /** Send the current value to all observers. This does not update the current value. */
+  protected def notifyObservers(nextValue: Try[A], transaction: Transaction): Unit = {
     // === CAUTION ===
     // The following logic must match EventStream's fireValue / fireError! It is separated here for performance.
 
