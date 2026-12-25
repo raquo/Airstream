@@ -1,12 +1,13 @@
 package com.raquo.airstream.javaflow
 
 import com.raquo.airstream.UnitSpec
-import com.raquo.airstream.core.EventStream
+import com.raquo.airstream.core.{EventStream, Observer}
 import com.raquo.airstream.fixtures.{Effect, ExpectedError, FailOnUnhandledErrors, Log, TestableOwner}
 import com.raquo.airstream.ownership.{Owner, Subscription}
 
 import java.util.concurrent.Flow
 import scala.collection.mutable
+import scala.util.{Failure, Success}
 
 class FlowPublisherStreamSpec extends UnitSpec with FailOnUnhandledErrors {
 
@@ -17,6 +18,34 @@ class FlowPublisherStreamSpec extends UnitSpec with FailOnUnhandledErrors {
         def cancel(): Unit = ()
       }
       subscriber.onSubscribe(subscription)
+    }
+  }
+
+  /** Publisher that needs to connect to a server before it can emit events, so it calls
+    * `onSubscribe` some time after `subscribe`. Call [[onConnected]] to simulate that.
+    */
+  class ServerPublisher(
+    log: Log,
+    onRequest: Flow.Subscriber[? >: Int] => Unit = _ => ()
+  ) extends Flow.Publisher[Int] {
+
+    val subscribers: mutable.Buffer[Flow.Subscriber[? >: Int]] = mutable.Buffer()
+
+    def subscribe(subscriber: Flow.Subscriber[? >: Int]): Unit = {
+      subscribers += subscriber
+      log += s"connecting-${subscribers.size}"
+    }
+
+    /** @param index Starts with 1, same as in the log. */
+    def onConnected(index: Int): Unit = {
+      val subscriber = subscribers(index - 1)
+      subscriber.onSubscribe(new Flow.Subscription {
+        def request(n: Long): Unit = {
+          log += s"request-$index"
+          onRequest(subscriber)
+        }
+        def cancel(): Unit = log += s"cancel-$index"
+      })
     }
   }
 
@@ -118,5 +147,128 @@ class FlowPublisherStreamSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.flush() == s"cancel-$index")
       assertUnhandledErrors(s"cancel-$index-error")
     }
+  }
+
+  it("stream stopped before the publisher is ready: subscription is cancelled when it's ready") {
+    implicit val owner: Owner = new TestableOwner
+    val log = new Log
+    val publisher = new ServerPublisher(log)
+
+    val sub = EventStream.fromPublisher(publisher).foreach(v => log += s"obs: $v")
+    assert(log.flush() == "connecting-1")
+
+    // There is no subscription to cancel yet
+    sub.kill()
+    assert(log.flush() == "-")
+
+    publisher.onConnected(1)
+    assert(log.flush() == "cancel-1")
+  }
+
+  it("stream restarted before the publisher is ready: only the old subscription is cancelled") {
+    implicit val owner: Owner = new TestableOwner
+    val log = new Log
+    val publisher = new ServerPublisher(log)
+    val stream = EventStream.fromPublisher(publisher)
+
+    stream.foreach(v => log += s"obs1: $v").kill()
+    assert(log.flush() == "connecting-1")
+
+    val sub2 = stream.foreach(v => log += s"obs2: $v")
+    assert(log.flush() == "connecting-2")
+
+    publisher.onConnected(1)
+    assert(log.flush() == "cancel-1")
+
+    publisher.onConnected(2)
+    assert(log.flush() == "request-2")
+
+    publisher.subscribers(1).onNext(2)
+    assert(log.flush() == "obs2: 2")
+
+    sub2.kill()
+    assert(log.flush() == "cancel-2")
+
+    // Stopped before the publisher is ready again: must not cancel subscription 2 again
+    stream.foreach(v => log += s"obs3: $v").kill()
+    assert(log.flush() == "connecting-3")
+
+    publisher.onConnected(3)
+    assert(log.flush() == "cancel-3")
+  }
+
+  it("emitOnce: stream stopped before the publisher is ready does not emit after a restart") {
+    implicit val owner: Owner = new TestableOwner
+    val log = new Log
+    val publisher = new ServerPublisher(log, onRequest = _.onNext(1))
+    val stream = EventStream.fromPublisher(publisher, emitOnce = true)
+
+    stream.foreach(v => log += s"obs1: $v").kill()
+    assert(log.flush() == "connecting-1")
+
+    // With `emitOnce`, we only subscribe to the publisher on the first start
+    val sub2 = stream.foreach(v => log += s"obs2: $v")
+    assert(log.flush() == "-")
+
+    publisher.onConnected(1)
+    assert(log.flush() == "cancel-1")
+
+    sub2.kill()
+    assert(log.flush() == "-")
+  }
+
+  it("publisher slow to stop: its late events are ignored by the restarted stream") {
+    implicit val owner: Owner = new TestableOwner
+    val log = new Log
+    val publisher = new ServerPublisher(log)
+    val stream = EventStream.fromPublisher(publisher)
+
+    def addObserver(index: Int): Subscription = {
+      stream.addObserver(Observer.fromTry {
+        case Success(v) => log += s"obs$index: $v"
+        case Failure(err) => log += s"obs$index: ${err.getMessage}"
+      })
+    }
+
+    val sub1 = addObserver(1)
+    publisher.onConnected(1)
+    assert(log.flush() == "connecting-1, request-1")
+
+    publisher.subscribers(0).onNext(1)
+    assert(log.flush() == "obs1: 1")
+
+    sub1.kill()
+    assert(log.flush() == "cancel-1")
+
+    val sub2 = addObserver(2)
+    publisher.onConnected(2)
+    assert(log.flush() == "connecting-2, request-2")
+
+    publisher.subscribers(0).onNext(-1)
+    publisher.subscribers(0).onError(ExpectedError("late-error"))
+    assert(log.flush() == "-")
+
+    publisher.subscribers(1).onNext(2)
+    publisher.subscribers(1).onError(ExpectedError("error-2"))
+    assert(log.flush() == "obs2: 2, obs2: error-2")
+
+    sub2.kill()
+    assert(log.flush() == "cancel-2")
+  }
+
+  it("stream stopped by the event that the publisher emits as soon as it's ready") {
+    val owner = new TestableOwner
+    val log = new Log
+    val publisher = new ServerPublisher(log, onRequest = _.onNext(1))
+
+    // We only need one event from this publisher
+    EventStream.fromPublisher(publisher).foreach { v =>
+      log += s"obs: $v"
+      owner.killSubscriptions()
+    }(owner)
+    assert(log.flush() == "connecting-1")
+
+    publisher.onConnected(1)
+    assert(log.flush() == "request-1, obs: 1, cancel-1")
   }
 }
