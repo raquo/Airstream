@@ -161,7 +161,7 @@ with DebugOps[Self, A] {
     * This observable calls [[onStart]] if this action has given it its first observer (internal or external).
     *
     * I think `shouldCallMaybeWillStart` should be `false` when we're calling this from onStart.
-    * In that case, `maybeWillStart` was already called. #TODO But `maybeWillStart` checks for willStartDone status, so does it actually matter?
+    * In that case, `maybeWillStart` was already called. #TODO But `maybeWillStart` checks if it was already called, so does it actually matter?
     */
   protected[airstream] def addInternalObserver(observer: InternalObserver[A], shouldCallMaybeWillStart: Boolean): Unit
 

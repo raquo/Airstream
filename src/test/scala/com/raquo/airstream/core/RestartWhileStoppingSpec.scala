@@ -429,17 +429,17 @@ class RestartWhileStoppingSpec extends UnitSpec with FailOnUnhandledErrors {
   )(
     restartedByA = List(
       "obs1: 0, a-start-1, b-start-1 | - | obs1: 11",
-      "a-stop-1, obs2: 11, a-start-2 | - | obs2: 21",
-      "a-stop-2, b-stop-1",
-      "obs3: 21, a-start-3, b-start-2 | - | obs3: 31",
-      "a-stop-3, b-stop-2"
+      "b-stop-1, a-stop-1, obs2: 11, a-start-2, b-start-2 | - | obs2: 21",
+      "b-stop-2, a-stop-2",
+      "obs3: 21, a-start-3, b-start-3 | - | obs3: 31",
+      "b-stop-3, a-stop-3"
     ),
     restartedByB = List(
       "obs1: 0, a-start-1, b-start-1 | - | obs1: 11",
-      "a-stop-1, b-stop-1, obs2: 11, a-start-2, b-start-2 | - | obs2: 21",
-      "a-stop-2, b-stop-2",
-      "obs3: 21, a-start-3, b-start-3 | - | obs3: 31",
-      "a-stop-3, b-stop-3"
+      "b-stop-1, obs2: 11, b-start-2 | - | obs2: 21",
+      "b-stop-2, a-stop-1",
+      "obs3: 21, a-start-2, b-start-3 | - | obs3: 31",
+      "b-stop-3, a-stop-2"
     )
   )
 
@@ -448,17 +448,17 @@ class RestartWhileStoppingSpec extends UnitSpec with FailOnUnhandledErrors {
   )(
     restartedByA = List(
       "obs1: 0, a-start-1, b-start-1 | obs1: 0 | obs1: 11",
-      "a-stop-1, obs2: 11, a-start-2 | obs2: 11 | obs2: 21",
-      "a-stop-2, b-stop-1",
-      "obs3: 21, a-start-3, b-start-2 | obs3: 21 | obs3: 31",
-      "a-stop-3, b-stop-2"
+      "b-stop-1, a-stop-1, obs2: 11, a-start-2, b-start-2 | obs2: 11 | obs2: 21",
+      "b-stop-2, a-stop-2",
+      "obs3: 21, a-start-3, b-start-3 | obs3: 21 | obs3: 31",
+      "b-stop-3, a-stop-3"
     ),
     restartedByB = List(
       "obs1: 0, a-start-1, b-start-1 | obs1: 0 | obs1: 11",
-      "a-stop-1, b-stop-1, obs2: 11, a-start-2, b-start-2 | obs2: 11 | obs2: 21",
-      "a-stop-2, b-stop-2",
-      "obs3: 21, a-start-3, b-start-3 | obs3: 21 | obs3: 31",
-      "a-stop-3, b-stop-3"
+      "b-stop-1, obs2: 11, b-start-2 | obs2: 11 | obs2: 21",
+      "b-stop-2, a-stop-1",
+      "obs3: 21, a-start-2, b-start-3 | obs3: 21 | obs3: 31",
+      "b-stop-3, a-stop-2"
     )
   )
 

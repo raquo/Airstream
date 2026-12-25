@@ -1,5 +1,6 @@
 package com.raquo.airstream.core
 
+import com.raquo.airstream.core.WritableObservable.Stage
 import com.raquo.airstream.ownership.{Owner, Subscription}
 import com.raquo.ew.JsArray
 
@@ -50,13 +51,13 @@ trait WritableObservable[A] extends Observable[A] {
   /** Note: This is enforced to be a Set outside of the type system #performance */
   protected val internalObservers: ObserverList[InternalObserver[A]] = new ObserverList(JsArray())
 
-  /** Set to true after onWillStart finishes (or if we start without calling it),
-    * and until onStop is called. It's set to false all other times.
-    *
-    * We need this to prevent onWillStart from running twice in weird cases
+  /** We need [[Stage.Ready]] to prevent onWillStart from running twice in weird cases
     * (we have a test for that).
+    *
+    * We can't rely on the number of observers to know if we've started, because user code
+    * can add and remove observers before we start, see [[maybeStart]].
     */
-  protected var willStartDone: Boolean = false
+  private var stage: Stage = Stage.Stopped
 
   override def addObserver(observer: Observer[A])(implicit owner: Owner): Subscription = {
     // dom.console.log(s"// ${this} addObserver ${observer}")
@@ -111,34 +112,54 @@ trait WritableObservable[A] extends Observable[A] {
 
   override protected def maybeWillStart(): Unit = {
     // println(s"$this > maybeWillStart")
-    if (!willStartDone) {
+    if (stage == Stage.Stopped) {
       onWillStart()
-      willStartDone = true
+      stage = Stage.Ready
     }
   }
 
   private def maybeStart(): Unit = {
-    val isStarting = numAllObservers == 1
-    if (isStarting) {
-      // We've just added first observer
-      // `willStartDone` is normally already true here. But if our last observer was removed
-      // while this one was being added, we start without calling `onWillStart`. We must not
-      // call it later, while we're running, because it's only for starting. For example, it
-      // could make a signal skip an event that is already on its way to it.
-      willStartDone = true
+    // User code can run while an observer is being added, e.g. when this is a signal, and
+    // the observer gets its initial value. User code can add and remove observers, so
+    // the check here is fairly involved:
+    // - `Ready`: start even if the new observer is already gone, (we'll stop right away below).
+    //   Otherwise, we and our parents would skip `onWillStart` next time.
+    // - `Stopped`: we were stopped while adding this observer. Start again if it's still
+    //   here, but note: it's too late for `onWillStart`, e.g. a signal could miss an event.
+    // - `Started`: we're already running, no need to call onStart().
+    if (stage == Stage.Ready || (stage == Stage.Stopped && numAllObservers > 0)) {
+      stage = Stage.Started
       onStart()
     }
+    // If starting ran user code that removed all observers, we should stop.
+    maybeStop()
   }
 
   private def maybeStop(): Unit = {
-    if (!isStarted) {
+    if (stage == Stage.Started && numAllObservers == 0) {
       // We've just removed last observer
       // Reset this before calling `onStop`, because that can run user code that starts this
       // observable again.
-      willStartDone = false
+      stage = Stage.Stopped
       onStop()
     }
   }
 
   override protected def numAllObservers: Int = externalObservers.length + internalObservers.length
+}
+
+object WritableObservable {
+
+  private sealed trait Stage
+
+  private object Stage {
+
+    case object Stopped extends Stage
+
+    /** `onWillStart` is done, but `onStart` hasn't been called yet. */
+    case object Ready extends Stage
+
+    /** From `onStart` until `onStop`. */
+    case object Started extends Stage
+  }
 }

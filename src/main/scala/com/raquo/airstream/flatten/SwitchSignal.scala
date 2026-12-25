@@ -40,7 +40,11 @@ class SwitchSignal[A](
   }
 
   override protected def onTry(nextParentValue: Try[Signal[A]], transaction: Transaction): Unit = {
-    switchToSignalOnline(nextParentValue)
+    // We can get the parent's event after we were stopped, e.g. by another observer of the
+    // same event. Ignore it then, `onWillStart` will get the parent's latest value.
+    if (isStarted) {
+      switchToSignalOnline(nextParentValue)
+    }
   }
 
   private def isSameSignal(signalTry1: Try[Signal[A]], signalTry2: Try[Signal[A]]): Boolean = {
@@ -81,7 +85,8 @@ class SwitchSignal[A](
       setCurrentValue(nextSignalTry.flatMap(_.tryNow()))
       innerSignalLastSeenUpdateId = nextSignalTry.map(Protected.lastUpdateId).getOrElse(0)
 
-      nextSignalTry.foreach(_.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false))
+      // `onStart` will add our observer to the next signal. Don't do it here, because we
+      // might not start after all, and then `onStop` would not remove it.
     }
   }
 
@@ -152,9 +157,11 @@ class SwitchSignal[A](
   }
 
   override protected def onStop(): Unit = {
-    parent.removeInternalObserver(observer = this)
     currentSignalTry.foreach(_.removeInternalObserver(internalEventObserver))
     super.onStop()
+    // Remove ourselves from `parent` last, because that can run user code that starts
+    // this signal again, so everything else needs to be cleaned up by then.
+    parent.removeInternalObserver(observer = this)
   }
 
 }
