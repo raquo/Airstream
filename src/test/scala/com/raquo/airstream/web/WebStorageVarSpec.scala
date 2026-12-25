@@ -2,7 +2,7 @@ package com.raquo.airstream.web
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.AirstreamError
-import com.raquo.airstream.fixtures.Effect
+import com.raquo.airstream.fixtures.{Effect, Log}
 import com.raquo.airstream.ownership.ManualOwner
 import org.scalajs.dom
 import org.scalatest.BeforeAndAfter
@@ -214,5 +214,45 @@ class WebStorageVarSpec extends UnitSpec with BeforeAndAfter {
 
     testOwner.killSubscriptions()
     effects.clear()
+  }
+
+  it("syncDistinctByFn is called with (prev, next), only if distinctOnly = true") {
+
+    val log = new Log
+
+    // Only accept increases
+    val numVar = WebStorageVar
+      .localStorage(key = "num", syncOwner = None)
+      .withCodec[Int](
+        encode = _.toString,
+        decode = str => Try(str.toInt),
+        default = Success(5),
+        syncDistinctByFn = (prev, next) => {
+          log += s"isSame($prev, $next)"
+          next <= prev
+        }
+      )
+
+    assertEquals(numVar.now(), 5)
+    assertEquals(log.flush(), "-")
+
+    numVar.setFromStoredValue(Some("3"), distinctOnly = true)
+    assertEquals(log.flush(), "isSame(5, 3)")
+    assertEquals(numVar.now(), 5)
+
+    numVar.setFromStoredValue(Some("6"), distinctOnly = true)
+    assertEquals(log.flush(), "isSame(5, 6)")
+    assertEquals(numVar.now(), 6)
+
+    // No stored value, so the default value is used
+    numVar.setFromStoredValue(None, distinctOnly = true)
+    assertEquals(log.flush(), "isSame(6, 5)")
+    assertEquals(numVar.now(), 6)
+
+    numVar.setFromStoredValue(Some("3"), distinctOnly = false)
+    assertEquals(log.flush(), "-")
+    assertEquals(numVar.now(), 3)
+
+    assertEquals(errorEffects.toList, Nil)
   }
 }

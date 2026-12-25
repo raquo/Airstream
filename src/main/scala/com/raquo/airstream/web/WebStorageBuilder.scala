@@ -46,6 +46,9 @@ class WebStorageBuilder(
     * @param decode  Must not throw!
     * @param default If key is not found in storage either initially
     *                or at any future point, this value will be used instead.
+    * @param syncDistinctByFn
+    *          (prev, next) => isSame.
+    *          `prev` is the Var's current value, `next` is the value from storage.
     */
   def withCodec[A](
     encode: A => String,

@@ -66,7 +66,7 @@ class DistinctSignal[A](
     var nextTry = nextValue
     var didThrow = false
     val shouldUpdate = try {
-      resetOnStop || isSameThrew || maybeLastSeenCurrentValue.forall(!isSame(nextValue, _))
+      resetOnStop || isSameThrew || maybeLastSeenCurrentValue.forall(!isSame(_, nextValue))
     } catch {
       case err: Throwable =>
         nextTry = Failure(err)

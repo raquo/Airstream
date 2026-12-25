@@ -35,6 +35,7 @@ import scala.util.{Success, Try}
   * For constructor params doc, see scaladoc for:
   *  - [[WebStorageVar.localStorage]]
   *  - [[WebStorageVar.sessionStorage]]
+  *  - [[WebStorageBuilder.withCodec]]
   */
 class WebStorageVar[A] private[web] (
   private[web] val maybeStorage: () => Option[dom.Storage],
@@ -152,6 +153,7 @@ class WebStorageVar[A] private[web] (
     *
     * @param storedValueOpt if None is provided, `default` value will be used.
     * @param distinctOnly   if true, `syncDistinctByFn` will be applied as a filter.
+    *                       See [[WebStorageBuilder.withCodec]].
     */
   def setFromStoredValue(
     storedValueOpt: Option[String],
@@ -159,9 +161,9 @@ class WebStorageVar[A] private[web] (
   ): Unit = {
     // #TODO[API] Should we also distinct error values?
     val decodedValueTry = storedValueOpt.fold(ifEmpty = default)(decode)
-    lazy val isSame = (decodedValueTry, tryNow()) match {
-      case (Success(decodedValue), Success(varValue)) =>
-        syncDistinctByFn(decodedValue, varValue) // returns isSame
+    lazy val isSame = (tryNow(), decodedValueTry) match {
+      case (Success(varValue), Success(decodedValue)) =>
+        syncDistinctByFn(varValue, decodedValue) // returns isSame
       case _ =>
         // #Note All errors are considered distinct.
         //  This should be enough to prevent infinite loops when syncing this Var

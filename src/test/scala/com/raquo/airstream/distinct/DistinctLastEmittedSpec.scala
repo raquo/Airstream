@@ -202,12 +202,11 @@ class DistinctLastEmittedSpec extends UnitSpec with FailOnUnhandledErrors {
       }
     }
 
-    // #Note: On restart, the arguments of `isSame` are swapped, this is a known bug (#29)
-    check(resetOnStop = false, whileStopped = 0)("isClose(0, 1), obs: 1")(
+    check(resetOnStop = false, whileStopped = 0)("isClose(1, 0), obs: 1")(
       2 -> "isClose(1, 2)",
       3 -> "isClose(1, 3), obs: 3"
     )
-    check(resetOnStop = false, whileStopped = 3)("isClose(3, 1), obs: 3")(
+    check(resetOnStop = false, whileStopped = 3)("isClose(1, 3), obs: 3")(
       4 -> "isClose(3, 4)",
       5 -> "isClose(3, 5), obs: 5"
     )

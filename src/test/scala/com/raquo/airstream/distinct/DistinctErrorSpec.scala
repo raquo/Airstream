@@ -5,6 +5,7 @@ import com.raquo.airstream.common.InternalParentObserver
 import com.raquo.airstream.core.{EventStream, Observer, Signal}
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, TestableOwner}
+import com.raquo.airstream.map.MapSignal
 import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.Var
 
@@ -522,8 +523,9 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     implicit val owner: TestableOwner = new TestableOwner
     val log = new Log
     val sourceVar = Var(0)
-    // `.map` because we don't want a strict signal here
-    val signal = makeSignal(sourceVar.signal.map(identity), log)
+    // Not `sourceVar.signal.map`, because that's a strict signal
+    val parent = new MapSignal[Int, Int](sourceVar.signal, project = identity, recover = None)
+    val signal = makeSignal(parent, log)
     signal.addObserver(logTo(log, "obs"))
     assert(log.flush() == "obs: 0")
     steps.zipWithIndex.foreach { case ((value, expected), ix) =>
@@ -566,7 +568,6 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     implicit val owner: TestableOwner = new TestableOwner
     val log = new Log
     val sourceVar = Var(1)
-    // #Note: after a restart, the arguments are swapped. That's a known bug, not intended behaviour.
     val signal = sourceVar.signal.map(identity).distinctTry(sameValue(log))
 
     val sub1 = signal.addObserver(logTo(log, "obs1"))
@@ -591,7 +592,7 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     // Thrown on restart, parent changed while running
     sourceVar.setTry(errorB)
     val sub4 = signal.addObserver(logTo(log, "obs4"))
-    assert(log.flush() == "isSame(ERR B, 2), obs4: ERR B")
+    assert(log.flush() == "isSame(2, ERR B), obs4: ERR B")
     sourceVar.set(2)
     assert(log.flush() == "obs4: 2")
     sourceVar.set(2)
@@ -601,7 +602,7 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     // Thrown on restart, parent changed while stopped
     sourceVar.setTry(errorB)
     signal.addObserver(logTo(log, "obs5")).kill()
-    assert(log.flush() == "isSame(ERR B, 2), obs5: ERR B")
+    assert(log.flush() == "isSame(2, ERR B), obs5: ERR B")
     sourceVar.set(3)
     signal.addObserver(logTo(log, "obs6")).kill()
     assert(log.flush() == "obs6: 3")
@@ -630,7 +631,6 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
   it("strict signal: tryNow() without observers does not get stuck on a thrown error") {
     val log = new Log
     val sourceVar = Var(1)
-    // #Note: here, the arguments are swapped. That's a known bug, not intended behaviour.
     val signal = sourceVar.signal.distinctTry(sameValue(log))
     assert(signal.tryNow() == Success(1))
     assert(log.flush() == "-")
@@ -638,7 +638,7 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     sourceVar.setTry(errorA)
     assert(signal.tryNow() == errorA)
     assert(signal.tryNow() == errorA)
-    assert(log.flush() == "isSame(ERR A, 1)")
+    assert(log.flush() == "isSame(1, ERR A)")
 
     sourceVar.set(2)
     assert(signal.tryNow() == Success(2))
@@ -647,7 +647,7 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
 
     sourceVar.set(3)
     assert(signal.tryNow() == Success(3))
-    assert(log.flush() == "isSame(3, 2)")
+    assert(log.flush() == "isSame(2, 3)")
   }
 
   it("signal: resetOnStop forgets the thrown error") {
