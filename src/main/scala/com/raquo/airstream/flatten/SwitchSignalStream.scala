@@ -19,17 +19,35 @@ class SwitchSignalStream[A](
 
   private var maybeCurrentSignalTry: js.UndefOr[Try[Signal[A]]] = js.undefined
 
-  private var lastSeenSignalUpdateId: Int = 0
+  /** `lastUpdateId` of the current signal when we last emitted its value, or `-1` if we
+    * haven't emitted it yet.
+    *
+    * We need this to emit the update that we've missed while we were stopped, if any, and
+    * to avoid emitting the same update twice, e.g. when we start, and then as an event.
+    */
+  private var lastSeenSignalUpdateId: Int = -1
+
+  /** Emit the inner signal's value (or the parent's error), and save its update ID. */
+  private def fireInnerValue(signalTry: Try[Signal[A]], trx: Transaction): Unit = {
+    val innerValue = signalTry.flatMap(_.tryNow())
+    // Read this after the value: if it's a strict signal, `tryNow()` can update it
+    signalTry.foreach { signal =>
+      lastSeenSignalUpdateId = Protected.lastUpdateId(signal)
+    }
+    fireTry(innerValue, trx)
+  }
 
   private val internalEventObserver: InternalObserver[A] = InternalObserver.fromTry[A](
     onTry = (nextTry, _) => {
       // println(s"> init trx from SwitchSignalStream.onValue($nextTry)")
+      // Read the ID now, the signal can update again before the transaction runs
+      val updateId = maybeCurrentSignalTry.fold(-1)(_.fold(_ => -1, Protected.lastUpdateId(_)))
       Transaction { trx =>
-        if (isStarted) {
+        // If we were started while the signal was emitting this update, we could have
+        // already emitted it in `onStart`, so we check that we didn't.
+        if (isStarted && updateId != lastSeenSignalUpdateId) {
+          lastSeenSignalUpdateId = updateId
           fireTry(nextTry, trx)
-          maybeCurrentSignalTry.foreach(_.foreach { currentSignal =>
-            lastSeenSignalUpdateId = Protected.lastUpdateId(currentSignal)
-          })
         }
       }
     }
@@ -77,8 +95,8 @@ class SwitchSignalStream[A](
 
       removeInternalObserverFromCurrentSignal()
       maybeCurrentSignalTry = nextSignalTry
-      // negative update ids don't exist normally, so next update is guaranteed to trigger an event.
-      // we set this in case the transaction does not execute (not sure how this could happen though).
+      // We haven't emitted the next signal's value yet. If we're stopped before the
+      // transaction below runs, this makes us catch up when we're restarted.
       lastSeenSignalUpdateId = -1
 
       // println(s"> init trx from SwitchSignalStream.onTry (new signal)")
@@ -97,10 +115,9 @@ class SwitchSignalStream[A](
 
           nextSignalTry.foreach(Protected.maybeWillStart)
 
-          fireTry(nextSignalTry.flatMap(_.tryNow()), trx) // #Note[onStart,trx,loop]
+          fireInnerValue(nextSignalTry, trx) // #Note[onStart,trx,loop]
 
           nextSignalTry.foreach { nextSignal =>
-            lastSeenSignalUpdateId = Protected.lastUpdateId(nextSignal)
             nextSignal.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false)
           }
         }
@@ -115,13 +132,19 @@ class SwitchSignalStream[A](
     super.onStart()
     parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
     maybeCurrentSignalTry.foreach(_.foreach { currentSignal =>
-      val newSignalLastUpdateId = Protected.lastUpdateId(currentSignal)
-      if (newSignalLastUpdateId != lastSeenSignalUpdateId) {
+      def hasMissedUpdate: Boolean = {
+        Protected.lastUpdateId(currentSignal) != lastSeenSignalUpdateId
+      }
+
+      // Check this both now and inside the transaction. Before that runs, `parent` could
+      // switch to another signal, which resets `lastSeenSignalUpdateId`. The inner check
+      // would then pass even if we haven't missed anything.
+      if (hasMissedUpdate) {
         // println(s"> init trx from SwitchSignalStream.onTry (same signal)")
         Transaction { trx =>
-          if (isStarted) {
-            fireTry(currentSignal.tryNow(), trx) // #Note[onStart,trx,loop]
-            lastSeenSignalUpdateId = newSignalLastUpdateId
+          // We could have already emitted this update, e.g. if we were restarted
+          if (isStarted && hasMissedUpdate) {
+            fireInnerValue(Success(currentSignal), trx) // #Note[onStart,trx,loop]
           }
         }
       }

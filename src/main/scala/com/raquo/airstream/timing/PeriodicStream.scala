@@ -23,6 +23,12 @@ class PeriodicStream[A](
 
   private var maybeTimeoutHandle: js.UndefOr[js.timers.SetTimeoutHandle] = js.undefined
 
+  /** Updated on every [[tick]] and [[resetTo]]. If this has changed since a tick was
+    * scheduled, that tick is outdated: it must not emit, or schedule the next tick.
+    * Otherwise, we would have several timers, and tick too often.
+    */
+  private var lastTickId: Int = 0
+
   // @TODO[API] Not a fan of exposing the ability to write to a stream on the stream itself,
   //  we separate this out on EventBus and Var
   def resetTo(value: A): Unit = {
@@ -31,6 +37,7 @@ class PeriodicStream[A](
 
   private def resetTo(value: A, tickNext: Boolean): Unit = {
     clearTimeout()
+    lastTickId += 1
     currentValue = value
     if (tickNext && isStarted) {
       tick()
@@ -43,27 +50,37 @@ class PeriodicStream[A](
   }
 
   private def tick(): Unit = {
+    lastTickId += 1
+    val tickId = lastTickId
     Transaction { trx => // #Note[onStart,trx,async]
-      if (isStarted) {
-        // This cycle should also be broken by clearTimeout() in onStop,
-        // but just in case of some weird timing I put isStarted check here.
+      // Before this runs, we could have been stopped, reset or restarted. `clearTimeout`
+      // can't cancel this transaction, so we need to check that here.
+      if (isStarted && tickId == lastTickId) {
         fireValue(currentValue, trx)
-        setNext()
+        // Our observers could have called `resetTo`
+        if (tickId == lastTickId) {
+          setNext(tickId)
+        }
       }
     }
   }
 
-  private def setNext(): Unit = {
+  private def setNext(tickId: Int): Unit = {
     Try(next(currentValue)) match {
+      case Failure(err) =>
+        Transaction(fireError(err, _)) // #Note[onStart,trx,async]
+      case _ if tickId != lastTickId =>
+        () // `next` has called `resetTo` or restarted this stream, so ignore its result
       case Success(Some((nextValue, nextIntervalMs))) =>
         currentValue = nextValue
-        maybeTimeoutHandle = js.timers.setTimeout(nextIntervalMs.toDouble) {
-          tick()
+        // If our observers have stopped us, only remember the next value
+        if (isStarted) {
+          maybeTimeoutHandle = js.timers.setTimeout(nextIntervalMs.toDouble) {
+            tick()
+          }
         }
       case Success(None) =>
         resetTo(initial, tickNext = false)
-      case Failure(err) =>
-        Transaction(fireError(err, _)) // #Note[onStart,trx,async]
     }
   }
 

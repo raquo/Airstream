@@ -40,8 +40,16 @@ class SplitSignal[M[_], Input, Output, Key](
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
+  /** Are we running the `project` callbacks right now? */
+  private var isProjecting: Boolean = false
+
   override protected def valueFromParent(parentValue: Try[M[Input]]): Try[M[Output]] = {
-    parentValue.map(memoizedProject)
+    isProjecting = true
+    try {
+      parentValue.map(memoizedProject)
+    } finally {
+      isProjecting = false
+    }
   }
 
   // #TODO[Performance]
@@ -71,6 +79,10 @@ class SplitSignal[M[_], Input, Output, Key](
   }
 
   private def memoizedProject(nextInputs: M[Input]): M[Output] = {
+    // `nextInputs` belong to this update. Read the ID before running
+    // any of the user's callbacks, because they can update the parent.
+    val nextParentLastUpdateId = Protected.lastUpdateId(parent)
+
     // Any keys not in this set by the end of this function will be removed from `memoized` map
     // This ensures that previously memoized values are forgotten once the source observables stops emitting their inputs
     val nextKeys = mutable.HashSet.empty[Key] // HashSet has desirable performance tradeoffs
@@ -92,7 +104,7 @@ class SplitSignal[M[_], Input, Output, Key](
 
         val nextMemoized = memoized.get(memoizedKey) match {
           case Some((_, cachedSignal, cachedOutput, _)) =>
-            (nextInput, cachedSignal, cachedOutput, Protected.lastUpdateId(parent))
+            (nextInput, cachedSignal, cachedOutput, nextParentLastUpdateId)
           case None =>
             val initialInput = nextInput
 
@@ -126,13 +138,17 @@ class SplitSignal[M[_], Input, Output, Key](
               new SplitChildSignal[Key, M, Input](
                 sharedDelayedParent,
                 key = memoizedKey,
-                initialValue = Some((initialInput, Protected.lastUpdateId(parent))),
+                initialValue = Some((initialInput, nextParentLastUpdateId)),
                 getMemoizedValue = () => {
                   val maybeMemoizedValue = memoized.get(memoizedKey)
                   (maybeMemoizedValue match {
                     case Some(memoizedValue) =>
                       val memoizedParentLastUpdateId = memoizedValue._4
-                      if (Protected.lastUpdateId(parent) > memoizedParentLastUpdateId) {
+                      // Don't pull if a `project` callback is reading this: that would run
+                      // the callbacks again, for items that aren't in `memoized` yet. The
+                      // child signal gets the older value and its ID, so it catches up on
+                      // the parent's next update, or when it's restarted.
+                      if (!isProjecting && Protected.lastUpdateId(parent) > memoizedParentLastUpdateId) {
                         // memoized storage does not have the latest data
                         //  - this can happen when individual ChildSplitSignal is active
                         //    while the SplitSignal is stopped (has no listeners)
@@ -163,7 +179,7 @@ class SplitSignal[M[_], Input, Output, Key](
 
             val newOutput = project(inputSignal)
 
-            (nextInput, inputSignal, newOutput, Protected.lastUpdateId(parent))
+            (nextInput, inputSignal, newOutput, nextParentLastUpdateId)
         }
 
         // Cache this key for the first time, or update the input so that inputSignal can fetch it

@@ -125,10 +125,7 @@ class StoppedWhilePendingSpec extends UnitSpec with FailOnUnhandledErrors {
       restarted = List("kill", "combine(2, 20), obs2: 22", "combine(4, 40), obs2: 44", "combine(4, 47), obs2: 51"),
       restartedAfterOne = List("kill", "-", "combine(2, 25), obs2: 27", "combine(4, 45), obs2: 49", "combine(4, 47), obs2: 51"),
       restartedAfterBoth = List("kill", "-", "combine(3, 30), obs2: 33", "combine(4, 40), obs2: 44", "combine(4, 47), obs2: 51"),
-      // #TODO[Bug] `obs2` should get 22 only once. See the "[known bug]" test for
-      //  `updates` below: it catches up when it's restarted, although it hasn't missed
-      //  anything yet.
-      restartedPending = List("kill, combine(2, 20), obs2: 22, obs2: 22", "combine(4, 40), obs2: 44", "combine(4, 47), obs2: 51")
+      restartedPending = List("kill, combine(2, 20), obs2: 22", "combine(4, 40), obs2: 44", "combine(4, 47), obs2: 51")
     ),
     new SignalCase(
       "withCurrentValueOf",
@@ -590,7 +587,7 @@ class StoppedWhilePendingSpec extends UnitSpec with FailOnUnhandledErrors {
     val f = new Fixture
     import f._
     val number = Var(1)
-    // Only gets its initial value, and `lastUpdateId`, when `child` reads that value
+    // Only gets its initial value when `child` reads it
     val parent = number.signal.combineWithFn(number.signal)(_ + _)
     val child = parent.combineWithFn(parent)(_ + _).scanLeftGenerated(identity)(_ + _)
     start("obs1", child)
@@ -604,14 +601,10 @@ class StoppedWhilePendingSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs2: 12")
   }
 
-  // #TODO[Bug] `obs2` should not get 11, because nothing has changed. When `updates`
-  //  starts, it saves the parent's `lastUpdateId` before the parent evaluates its
-  //  initial value, which changes that ID. Works fine if the parent was already
-  //  evaluated.
+  // When `sum` is not evaluated yet, starting `updates` evaluates its initial value. That
+  // must not count as an update when `updates` is restarted.
   for (isEvaluated <- List(false, true)) {
-    val label = if (isEvaluated) "" else "[known bug] "
-
-    it(s"${label}signal, combineWithFn + updates: restarted without any updates (isEvaluated = $isEvaluated)") {
+    it(s"signal, combineWithFn + updates: restarted without any updates (isEvaluated = $isEvaluated)") {
       val f = new SignalFixture(_ => Val(0))
       import f._
       val sum = a.combineWithFn(b)(combine)
@@ -625,7 +618,7 @@ class StoppedWhilePendingSpec extends UnitSpec with FailOnUnhandledErrors {
 
       stop()
       start("obs2", updates)
-      assert(log.flush() == (if (isEvaluated) "kill" else "kill, obs2: 11"))
+      assert(log.flush() == "kill")
 
       stop()
       start("obs3", updates)

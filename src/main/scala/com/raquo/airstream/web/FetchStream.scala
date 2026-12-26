@@ -166,6 +166,8 @@ class FetchStream private[web] (
 
   private var hasEmittedEvents: Boolean = false
 
+  private var maybeTimeoutHandle: js.UndefOr[js.timers.SetTimeoutHandle] = js.undefined
+
   /** An AbortController / AbortSignal is single-use: once aborted, it can't be reused.
     * We therefore create a fresh one on every start (see onWillStart), and abort it
     * when the stream stops or the abort stream emits.
@@ -196,7 +198,12 @@ class FetchStream private[web] (
       }
       val responsePromise = dom.Fetch.fetch(url, requestInit)
       // #TODO[Integrity] Is it ok to emit asynchronously here? Maybe we should save `responsePromise` and emit it `onStart`?
-      js.timers.setTimeout(0) {
+      //
+      // If we were stopped and restarted right away, don't emit the previous request too.
+      // Don't clear this in `onStop`: with `emitOnce`, there's no new request to emit.
+      maybeTimeoutHandle.foreach(js.timers.clearTimeout)
+      maybeTimeoutHandle = js.timers.setTimeout(0) {
+        maybeTimeoutHandle = js.undefined
         Transaction(fireValue(responsePromise, _))
       }
       hasEmittedEvents = true

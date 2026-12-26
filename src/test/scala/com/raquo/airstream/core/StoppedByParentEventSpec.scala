@@ -593,8 +593,7 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   // #TODO[Bug] `obs2` should get 2 only once. It gets it twice for the same reason as
-  //  above, and then again, because `child` also catches up with the signal when it's
-  //  restarted, although the signal's event is still on its way.
+  //  above.
   for {
     (killerKind, observeSource) <- killerKinds
     (name, makeChild, initial) <- List[(String, Signal[Int] => EventStream[Int], String)](
@@ -602,7 +601,7 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
       ("toStream", _.toStream, "obs1: 1")
     )
   } {
-    it(s"[known bug] signal.$name: stopped and restarted by the signal's $killerKind observer, emits the update three times") {
+    it(s"[known bug] signal.$name: stopped and restarted by the signal's $killerKind observer, emits the update twice") {
       val f = new Fixture(observeSource)
       import f._
       val number = Var(1)
@@ -612,7 +611,7 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.flush() == initial)
 
       number.set(2)
-      assert(log.flush() == "kill, obs2: 2, obs2: 2, obs2: 2")
+      assert(log.flush() == "kill, obs2: 2, obs2: 2")
 
       number.set(3)
       assert(log.flush() == "obs2: 3")
@@ -620,9 +619,9 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   // When it switches, it stops observing the parent as an inner observable, but still
-  // gets the event that made it switch. Ideally, `obs` would only get 100 then, and
-  // never 2.
+  // gets the event that made it switch.
 
+  // Ideally, `obs` would only get 100 when it switches, and never 2.
   it("[known limitation] signal.flatMapSwitch(signal): switches away from the parent, but still emits its event") {
     val f = new Fixture(identity)
     import f._
@@ -639,7 +638,8 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs: 100")
   }
 
-  it("[known limitation] stream.flatMapSwitch(signal): switches away from the parent, but still emits its event") {
+  // The event comes after we've emitted the new signal's value, so we ignore it.
+  it("stream.flatMapSwitch(signal): switches away from the parent, does not emit its event") {
     val f = new Fixture(identity)
     import f._
     val number = Var(0)
@@ -649,13 +649,13 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs: 1")
 
     number.set(2)
-    assert(log.flush() == "obs: 100, obs: 2")
+    assert(log.flush() == "obs: 100")
 
-    // It did switch, so it doesn't get 3
     number.set(3)
     assert(log.flush() == "obs: 100")
   }
 
+  // Ideally, `obs` would not get 2.
   it("[known limitation] stream.flatMapSwitch(stream): switches away from the parent, but still emits its event") {
     val f = new Fixture(identity)
     import f._
@@ -669,7 +669,6 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
     bus.emit(1)
     assert(log.flush() == "obs: 1")
 
-    // Ideally, `obs` would not get 2
     bus.emit(2)
     assert(log.flush() == "inner-start-1, obs: 2")
 

@@ -11,7 +11,11 @@ trait MultiParentSignal[I, O] extends WritableSignal[O] {
   /** This array is read-only, never update it. */
   protected val parents: JsArray[Signal[I]]
 
-  /** `lastUpdateId` of each parent when we last used its value. */
+  /** `lastUpdateId` of each parent when we last used its value.
+    *
+    * Unlike other signals, we don't use `-1` for "no value yet": we don't need to detect
+    * that, because calculating our initial value always updates these IDs.
+    */
   protected lazy val _parentLastUpdateIds: JsArray[Int] = parents.map(Protected.lastUpdateId(_))
 
   override protected def onWillStart(): Unit = {

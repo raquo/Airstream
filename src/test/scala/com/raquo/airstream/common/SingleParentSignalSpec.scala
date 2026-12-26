@@ -75,6 +75,71 @@ class SingleParentSignalSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.toList == List(0, 0, 0))
   }
 
+  it("scanLeft: read before it's started, processes the update that it missed once") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[Int]()
+    val bus = new EventBus[Int]
+    val source = bus.events.startWith(1, cacheInitialValue = true)
+    val sum = source.reduceLeft[Int](_ + _)
+    source.foreach(_ => ())
+    assert(LazyStrictSignal(sum, "sum", ".strict").now() == 1)
+
+    bus.emit(2)
+    val sub = sum.foreach(log += _)
+    assert(log.toList == List(3))
+    log.clear()
+    bus.emit(3)
+    assert(log.toList == List(6))
+    log.clear()
+    sub.kill()
+    sum.foreach(log += _)
+    assert(log.toList == List(6))
+  }
+
+  it("split: a child signal that's read before it's started does not process its initial value again") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[String]()
+    val sourceVar = Var(List(1))
+    val signal = sourceVar.signal.splitSeq(identity, distinctOp = _.distinctTry((_, _) => false)) { child =>
+      val count = child.scanLeftGenerated(_ => 1)((n, _) => n + 1)
+      log += s"now: ${count.now()}"
+      count.foreach(n => log += s"count: $n")
+      child.key
+    }
+    signal.foreach(_ => ())
+    assert(log.toList == List("now: 1", "count: 1"))
+    log.clear()
+
+    sourceVar.set(List(1))
+    assert(log.toList == List("count: 2"))
+    log.clear()
+    sourceVar.set(List(1))
+    assert(log.toList == List("count: 3"))
+  }
+
+  it("split: a child signal that's read in the callback, and started later, does not process its initial value again") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[String]()
+    val counts = mutable.Buffer[Signal[Int]]()
+    val sourceVar = Var(List(1))
+    sourceVar.signal.splitSeq(identity, distinctOp = _.distinctTry((_, _) => false)) { child =>
+      val count = child.scanLeftGenerated(_ => 1)((n, _) => n + 1)
+      log += s"now: ${count.now()}"
+      counts += count
+      child.key
+    }.foreach(_ => ())
+    assert(log.toList == List("now: 1"))
+    log.clear()
+
+    counts.head.foreach(n => log += s"count: $n")
+    assert(log.toList == List("count: 1"))
+    log.clear()
+
+    sourceVar.set(List(1))
+    assert(log.toList == List("count: 2"))
+    assert(counts.length == 1)
+  }
+
   it("callback that reads its own signal gets the previous value") {
     implicit val owner: TestableOwner = new TestableOwner
     val log = mutable.Buffer[String]()

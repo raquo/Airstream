@@ -4,7 +4,7 @@ import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{EventStream, Observer, Signal}
 import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner, TestSource}
-import com.raquo.airstream.state.{Val, Var}
+import com.raquo.airstream.state.{LazyStrictSignal, Val, Var}
 
 import scala.collection.mutable
 import scala.util.{Success, Try}
@@ -704,5 +704,32 @@ class SwitchSignalSpec extends UnitSpec {
       )
     )
     effects.clear()
+  }
+
+  List(false, true).foreach { hasUpdated =>
+    it(s"read before it's started, follows the parent if it has switched since then (hasUpdated = $hasUpdated)") {
+      implicit val owner: TestableOwner = new TestableOwner
+      val log = mutable.Buffer[Int]()
+      val inner1 = Var(1)
+      val inner2 = Var(0)
+      val expected = if (hasUpdated) 100 else 0
+      if (hasUpdated) inner2.set(100)
+      val parent = Var[Signal[Int]](inner1.signal)
+      val switched = parent.signal.flattenSwitch
+      assert(LazyStrictSignal(switched, "switched", ".strict").now() == 1)
+
+      parent.set(inner2.signal)
+      val sub = switched.foreach(log += _)
+      assert(log.toList == List(expected))
+      log.clear()
+      inner1.set(2)
+      assert(log.toList == Nil)
+      inner2.set(200)
+      assert(log.toList == List(200))
+      log.clear()
+      sub.kill()
+      switched.foreach(log += _)
+      assert(log.toList == List(200))
+    }
   }
 }

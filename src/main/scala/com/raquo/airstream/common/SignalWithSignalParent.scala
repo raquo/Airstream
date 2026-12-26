@@ -17,13 +17,12 @@ with InternalTryObserver[I] {
 
   protected val parent: Signal[I]
 
-  // #TODO Check / get confidence in the comment below (it's ported from my old class)
-  // Note: `-1` here means that we've never synced up with the parent.
-  //       I am not sure if -1 vs 0 has a practical difference, but looking
-  //       at our onWillStart code, it seems that using -1 here would be more
-  //       prudent. If using 0, the initial onWillStart may not detect the
-  //       "change" (from no value to parent signal's initial value), and the
-  //       signal's value would only be updated in tryNow().
+  /** The parent's `lastUpdateId` that our current value is based on.
+    *
+    * `-1` means that we have no value yet. Don't use `0` for that, it's a real ID: the
+    * parent has it until its first update. Always save this together with our value,
+    * otherwise we'd process the same parent value again when we're started.
+    */
   private var _parentLastUpdateId: Int = -1
 
   /** True if we've [[pullFromParent]] – pulled and saved a new value – but haven't sent it
@@ -92,7 +91,10 @@ with InternalTryObserver[I] {
 
   /** To choose the initial value, implement [[valueFromParent]]. */
   final override protected def initialValueFromParent(): Try[O] = {
-    valueFromParent(parent.tryNow())
+    // This is only called if our value is read before we're started for the first time
+    val parentValue = parent.tryNow()
+    _parentLastUpdateId = Protected.lastUpdateId(parent)
+    valueFromParent(parentValue)
   }
 
   /** This is `final` to make sure that each update of the parent is emitted at most once.

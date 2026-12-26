@@ -7,6 +7,8 @@ import com.raquo.airstream.fixtures.{FailOnUnhandledErrors, Log, LoggedSignal, T
 import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.{Val, Var}
 
+import scala.util.{Success, Try}
+
 /** When [[SwitchSignal]] and [[SwitchSignalStream]] get an event from the parent, or
   * from the inner signal, they switch or emit later, in a new transaction. These tests
   * check what happens if something else changes before that.
@@ -63,6 +65,39 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     }
   }
 
+  // Same as above, but here, `inner` has two updates, because its observer updates it.
+  //
+  // #TODO[Bug] `obs1` should end with 3. When it's restarted, `obs2` should get 3 if
+  //  `inner` is a signal. With a stream parent it does, because we save the ID of the
+  //  update that we've emitted last. With a signal parent, the saved ID is of the update
+  //  to 3, so it doesn't look like we've missed anything.
+  for ((name, makeChild, initial, afterRestart) <- List[(String, Signal[Int] => Observable[Int], String, String)](
+    ("signal.flatMapSwitch(signal)", inner => Val(1).flatMapSwitch(_ => inner), "obs1: 1", "kill, obs2: 2"),
+    ("stream.flatMapSwitch(signal)", inner => EventStream.fromValue(1, emitOnce = true).flatMapSwitch(_ => inner), "obs1: 1", "kill, obs2: 3"),
+    ("signal.flatMapSwitch(stream)", inner => Val(1).flatMapSwitch(_ => inner.updates), "-", "kill")
+  )) {
+    it(s"[known bug] $name: inner signal's observer updates it, emits the updates in the wrong order") {
+      val f = new Fixture
+      import f._
+      val inner = Var(1)
+      inner.signal.foreach(v => if (v == 2) inner.set(3))
+      val child = makeChild(inner.signal)
+      start("obs1", child)
+      assert(log.flush() == initial)
+
+      inner.set(2)
+      assert(log.flush() == "obs1: 3, obs1: 2")
+      assert(inner.now() == 3)
+
+      kill()
+      start("obs2", child)
+      assert(log.flush() == afterRestart)
+
+      inner.set(4)
+      assert(log.flush() == "obs2: 4")
+    }
+  }
+
   it("inner signal that emits twice for one update emits in the right order") {
     val f = new Fixture
     import f._
@@ -95,6 +130,90 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
 
     b.set(101)
     assert(log.flush() == "obs: 101")
+  }
+
+  // -- Parent switches again before we've switched
+
+  private class ThreeSignalsFixture extends Fixture {
+
+    val a: LoggedSignal = new LoggedSignal("a", log)
+
+    val b: LoggedSignal = new LoggedSignal("b", log)
+
+    val c: LoggedSignal = new LoggedSignal("c", log)
+
+    val signalA: Signal[Int] = a.observable.map(_ + 1)
+
+    val signalB: Signal[Int] = b.observable.map(_ + 2)
+
+    val signalC: Signal[Int] = c.observable.map(_ + 3)
+  }
+
+  // An observer of the parent makes it switch again, so when `switched` gets the parent's
+  // event with `b`, the parent has already scheduled the update to `c`.
+  //
+  // #TODO[Bug] `obs` should not get 2 after 3, and `b` should not be running at the end.
+  //  The transaction that switches to `b` runs after we've switched to `c`, and doesn't
+  //  check that `b` is outdated.
+  for (isStream <- List(false, true)) {
+    val name = if (isStream) "stream.flattenSwitch with signals" else "signal.flattenSwitch"
+
+    it(s"[known bug] $name: parent's observer switches it again, observes both signals, and leaks the outdated one") {
+      val f = new ThreeSignalsFixture
+      import f._
+      val parent = Var(signalA)
+      parent.signal.foreach(s => if (s eq signalB) parent.set(signalC))
+      start("obs", if (isStream) parent.signal.toStream.flattenSwitch else parent.signal.flattenSwitch)
+      assert(log.flush() == "obs: 1, a-start-1")
+
+      parent.set(signalB)
+      assert(log.flush() == "b-start-0, obs: 3, c-start-1, b-stop-0, obs: 2, b-start-1, a-stop-1")
+
+      c.emit(30)
+      assert(log.flush() == "obs: 33")
+      b.emit(20)
+      assert(log.flush() == "-")
+
+      kill()
+      assert(log.flush() == "kill, c-stop-1")
+      assert(b.isRunning)
+    }
+
+    // Same, but the parent switches to `b`, `c`, and `b` again. Both times, `b` is in the
+    // same `Success`, so comparing that is not enough to know which switch is outdated.
+    //
+    // #TODO[Bug] After switching, `obs` should only get 2, once. `b` and `c` should not
+    //  be running at the end. All three switches run in their own transactions, in the
+    //  wrong order, and each one adds our observer.
+    it(s"[known bug] $name: parent's observer switches it to another signal and back, observes both signals, and leaks them") {
+      val f = new ThreeSignalsFixture
+      import f._
+      val bTry: Try[Signal[Int]] = Success(signalB)
+      val parent = Var(signalA)
+      var nextSwitches = List[Try[Signal[Int]]](Success(signalC), bTry)
+      parent.signal.updates.foreach { _ =>
+        nextSwitches.headOption.foreach { next =>
+          nextSwitches = nextSwitches.tail
+          parent.setTry(next)
+        }
+      }
+      // Not using `flattenSwitch`, because it would put the signals into new `Success`-es
+      start("obs", if (isStream) new SwitchSignalStream(parent.signal.toStream) else new SwitchSignal(parent.signal))
+      assert(log.flush() == "obs: 1, a-start-1")
+
+      parent.setTry(bTry)
+      assert(log.flush() == "b-start-0, c-start-0, obs: 2, c-stop-0, obs: 3, c-start-1, obs: 2, a-stop-1")
+
+      b.emit(20)
+      assert(log.flush() == "obs: 22")
+      c.emit(30)
+      assert(log.flush() == "-")
+
+      kill()
+      assert(log.flush() == "kill")
+      assert(b.isRunning)
+      assert(c.isRunning)
+    }
   }
 
   // -- Stopped after the parent emitted, but before switching
@@ -152,10 +271,10 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.flush() == "kill, inner2-stop-1")
     }
 
-    // #TODO[Bug] `obs2` should get every event only once, and `inner2` should stop at
-    //  the end. `onStart` has already added our observer to `inner2`, but then the
-    //  transaction that was supposed to do the switch sees that we're running, and adds
-    //  it again.
+    // #TODO[Bug] `inner2` should stop at the end, and with a signal parent, `obs2` should
+    //  get its first value only once. `onStart` has already added our observer to
+    //  `inner2`, but then the transaction that was supposed to do the switch sees that
+    //  we're running, and adds it again.
     it(s"[known bug] $name: stopped and restarted before switching, observes the inner signal twice, and leaks it") {
       val f = new SwitchFixture
       import f._
@@ -166,12 +285,12 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
 
       switchTo(inner2)
       assert(log.flush() == (
-        if (isStream) "kill, inner2-start-1, obs2: 0, inner1-stop-1, obs2: 0"
+        if (isStream) "kill, inner2-start-1, obs2: 0, inner1-stop-1"
         else "kill, obs2: 0, inner2-start-1, obs2: 0, inner1-stop-1"
       ))
 
       inner2.emit(5)
-      assert(log.flush() == "obs2: 5, obs2: 5")
+      assert(log.flush() == "obs2: 5")
 
       kill()
       assert(log.flush() == "kill")
@@ -179,26 +298,107 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     }
   }
 
-  // #TODO[Bug] `obs2` should get 100. The switch resets the last seen `lastUpdateId` to
-  //  0, but that's also the ID of a signal that wasn't evaluated yet, so when it's
-  //  restarted, it looks like it already has the latest value.
-  it("[known bug] signal.flatMapSwitch(signal): stopped before switching, shows the previous signal's value when it's restarted") {
+  // `b` has not updated yet, so its `lastUpdateId` is still 0. We must not mistake that
+  // for having seen its value.
+  for ((name, makeB) <- List[(String, Var[Int] => Signal[Int])](
+    ("Var's signal", _.signal),
+    ("map", _.signal.map(identity)),
+    ("combineWithFn", _.signal.combineWithFn(Val(0))(_ + _))
+  )) {
+    it(s"signal.flatMapSwitch(signal): stopped before switching, gets the new signal's value when it's restarted: $name") {
+      val f = new Fixture
+      import f._
+      val isA = Var(true)
+      val a = Var(1)
+      val other = Var(100)
+      val b = makeB(other)
+      val switched = isA.signal.flatMapSwitch(if (_) a.signal else b)
+      start("obs1", switched)
+      isA.signal.map(identity).foreach(v => if (!v) kill())
+      assert(log.flush() == "obs1: 1")
+
+      isA.set(false)
+      assert(log.flush() == "kill")
+
+      start("obs2", switched)
+      assert(log.flush() == "obs2: 100")
+
+      a.set(2)
+      assert(log.flush() == "-")
+
+      other.set(101)
+      assert(log.flush() == "obs2: 101")
+    }
+  }
+
+  // Same as in the test above that leaks `inner2`: we've already caught up with `b` when
+  // we were restarted, but then we still switch to it. It's still observed twice, but we
+  // ignore the second event.
+  //
+  // #TODO[Bug] With a signal parent, `obs2` should get 100 only once. With a stream
+  //  parent, we catch up later, after we've switched, so we don't emit it again.
+  for {
+    isStream <- List(false, true)
+    hasUpdated <- List(false, true)
+  } {
+    val name = if (isStream) {
+      "stream.flatMapSwitch(signal): stopped and restarted before switching, gets the new signal's value once"
+    } else {
+      "[known bug] signal.flatMapSwitch(signal): stopped and restarted before switching, gets the new signal's value twice"
+    }
+
+    it(s"$name (hasUpdated = $hasUpdated)") {
+      val f = new Fixture
+      import f._
+      val isA = Var(true)
+      val a = Var(1)
+      val b = Var(if (hasUpdated) 99 else 100)
+      if (hasUpdated) b.set(100)
+      val switched = if (isStream) {
+        isA.signal.updates.flatMapSwitch(if (_) a.signal else b.signal)
+      } else {
+        isA.signal.flatMapSwitch(if (_) a.signal else b.signal)
+      }
+      start("obs1", switched)
+      isA.set(true)
+      assert(log.flush() == "obs1: 1")
+
+      isA.signal.map(identity).foreach { v =>
+        if (!v) {
+          kill()
+          start("obs2", switched)
+        }
+      }
+      isA.set(false)
+      assert(log.flush() == (if (isStream) "kill, obs2: 100" else "kill, obs2: 100, obs2: 100"))
+
+      a.set(2)
+      assert(log.flush() == "-")
+
+      b.set(102)
+      assert(log.flush() == "obs2: 102")
+    }
+  }
+
+  // The previous inner signal is the same signal as the parent, so its event is still on
+  // its way when we switch. It makes us think that we've already used `other`'s value.
+  //
+  // #TODO[Bug] `obs2` should get 100.
+  it("[known bug] signal.flatMapSwitch(signal): stopped before switching away from its parent, keeps the parent's value when it's restarted") {
     val f = new Fixture
     import f._
-    val isA = Var(true)
-    val a = Var(1)
+    val number = Var(1)
     val other = Var(100)
-    val b = other.signal.combineWithFn(Val(0))(_ + _)
-    val switched = isA.signal.flatMapSwitch(if (_) a.signal else b)
+    val switched = number.signal.flatMapSwitch(n => if (n == 1) number.signal else other.signal)
     start("obs1", switched)
-    isA.signal.map(identity).foreach(v => if (!v) kill())
+    number.signal.map(identity).foreach(v => if (v == 2) kill())
     assert(log.flush() == "obs1: 1")
 
-    isA.set(false)
+    number.set(2)
     assert(log.flush() == "kill")
 
     start("obs2", switched)
-    assert(log.flush() == "obs2: 1")
+    assert(log.flush() == "obs2: 2")
 
     // It does observe the right signal
     other.set(101)

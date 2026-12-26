@@ -34,6 +34,17 @@ with DebugSignalOps[Signal, A] // debug* (debugLogEvents, debugSpyAll, etc.)
 with DynamicImportSignalOps[A] // dynamicImport (Scala 3 only)
 {
 
+  /** Changes on every update of this signal's value.
+    *
+    * It's `0` until the first update, whether or not the initial value was evaluated yet.
+    * Evaluating it must not change this ID, otherwise it would look like an update.
+    *
+    * This is never `-1`. Other observables that save this ID use `-1` to indicate that
+    * they haven't used this signal's value yet.
+    *
+    * If the initial value is evaluated again on restart, that counts as an update too,
+    * see `cacheInitialValue` in [[EventStream.startWith]].
+    */
   protected var _lastUpdateId: Int = 0
 
   protected[airstream] def lastUpdateId: Int = _lastUpdateId
@@ -386,6 +397,10 @@ with DynamicImportSignalObjectOps // Provides `dynamicImport` method (Scala 3 on
 
   private var lastUpdateId: Int = 0
 
+  /** Known limitation: after `Int.MaxValue` updates (of all signals combined), the IDs
+    * start from 1 again. We don't handle that everywhere, e.g. `SplitSignal` expects
+    * newer IDs to be larger.
+    */
   def nextUpdateId(): Int = {
     // Note: Int.MaxValue is lower than JS native Number.MAX_SAFE_INTEGER
     if (lastUpdateId == Int.MaxValue) {

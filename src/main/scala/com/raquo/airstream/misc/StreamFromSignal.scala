@@ -25,36 +25,28 @@ class StreamFromSignal[A](
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
-  private var lastSeenParentUpdateId: Int = 0
-
-  private var isFirstPull: Boolean = true
-
-  private var hasEmittedEvents: Boolean = false
+  /** `lastUpdateId` of the last parent value that we've emitted, or skipped because it's
+    * not an update. `-1` means that there was none yet.
+    */
+  private var lastSeenParentUpdateId: Int = -1
 
   override protected def onStart(): Unit = {
-    val newParentLastUpdateId = Protected.lastUpdateId(parent)
-    if (isFirstPull && updatesOnly) {
-      lastSeenParentUpdateId = newParentLastUpdateId
-    } else {
-      if (newParentLastUpdateId != lastSeenParentUpdateId || (!updatesOnly && !hasEmittedEvents)) {
-        // #TODO[Integrity] In this branch, should lastSeenParentUpdateId be updated immediately,
-        //  or once the transaction executes? If the latter – suppose the transaction doesn't execute,
-        //  because this stream was stopped for whatever weird reason (is that even possible?).
-        //  This would mean that on next onStart, this stream would treat the same
-        //  `newParentLastUpdateId` value as unseen, and try to pull it again. Seems reasonable?
-        Transaction.onStart.add { trx =>
-          if (isStarted) {
-            // #TODO[Integrity] Do we need to check `newParentLastUpdateId != lastSeenParentUpdateId` again here?
-            // We fetch new parent value and new corresponding lastUpdateId, just in case,
-            // to make sure that we're getting the latest value.
-            fireTry(parent.tryNow(), trx)
-            lastSeenParentUpdateId = Protected.lastUpdateId(parent)
-            hasEmittedEvents = true
-          }
+    def hasMissedUpdate: Boolean = {
+      Protected.lastUpdateId(parent) != lastSeenParentUpdateId
+    }
+
+    if (updatesOnly && lastSeenParentUpdateId == -1) {
+      // First start: skip the parent's current value
+      lastSeenParentUpdateId = Protected.lastUpdateId(parent)
+    } else if (hasMissedUpdate) { // this check for perf only
+      Transaction.onStart.add { trx =>
+        // This is the check that matters. By now, we could have been stopped, or have
+        // already emitted the update, e.g. if we were restarted.
+        if (isStarted && hasMissedUpdate) {
+          fireTry(parent.tryNow(), trx)
         }
       }
     }
-    isFirstPull = false
 
     super.onStart()
   }
@@ -65,10 +57,20 @@ class StreamFromSignal[A](
     // we emit it when we're started again.
     if (isStarted) {
       fireTry(nextValue, transaction)
-      lastSeenParentUpdateId = Protected.lastUpdateId(parent)
-      isFirstPull = false
-      hasEmittedEvents = true
     }
+  }
+
+  // We only ever emit the parent's current value, so whenever we emit, we've seen the
+  // parent's latest update. Save its ID first, because observers can restart us.
+
+  override protected def fireValue(nextValue: A, transaction: Transaction): Unit = {
+    lastSeenParentUpdateId = Protected.lastUpdateId(parent)
+    super.fireValue(nextValue, transaction)
+  }
+
+  override protected def fireError(nextError: Throwable, transaction: Transaction): Unit = {
+    lastSeenParentUpdateId = Protected.lastUpdateId(parent)
+    super.fireError(nextError, transaction)
   }
 
 }

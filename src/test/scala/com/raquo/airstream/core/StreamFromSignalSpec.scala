@@ -6,6 +6,7 @@ import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
 import com.raquo.airstream.state.Var
 
 import scala.collection.mutable
+import scala.util.Success
 
 /** For how `updates` and `toStream` emit on start, and why, see
   * https://github.com/raquo/Airstream/blob/master/notes/onStart-batching-vs-ordering.md
@@ -239,7 +240,64 @@ class StreamFromSignalSpec extends UnitSpec {
     effects.toList shouldBe List((4, 40)) // no (4, 20) or (3, 30)
   }
 
+  it("Signal.updates: custom signal") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[String]()
+    val signal = Signal.fromCustomSource[Int](
+      initial = { log += "initial"; Success(1) },
+      start = (_, _, _, _) => log += "start",
+      stop = _ => log += "stop"
+    )
+    val updates = signal.updates
+
+    updates.foreach(v => log += s"obs1: $v").kill()
+    log.toList shouldBe List("start", "initial", "stop")
+    log.clear()
+
+    updates.foreach(v => log += s"obs2: $v").kill()
+    log.toList shouldBe List("start", "stop")
+  }
+
+  it("Signal.updates: custom signal that emits when it's started") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[String]()
+    val signal = Signal.fromCustomSource[Int](
+      initial = Success(0),
+      start = (setValue, _, getStartIndex, _) => setValue(Success(getStartIndex() * 10)),
+      stop = _ => ()
+    )
+    val updates = signal.updates
+
+    val sub1 = updates.foreach(v => log += s"obs1: $v")
+    log.toList shouldBe List("obs1: 10")
+    log.clear()
+
+    sub1.kill()
+    updates.foreach(v => log += s"obs2: $v")
+    log.toList shouldBe List("obs2: 20")
+  }
+
   // -- signal.toStream --
+
+  it("Signal.toStream: emits the initial value before the updates caused by starting the signal") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = mutable.Buffer[String]()
+    val number = Var(1)
+    val stream = number.signal.toStream.startWith(0).toStream
+
+    val sub1 = stream.foreach(v => log += s"obs1: $v")
+    log.toList shouldBe List("obs1: 0", "obs1: 1")
+    log.clear()
+
+    sub1.kill()
+    val sub2 = stream.foreach(v => log += s"obs2: $v")
+    log.toList shouldBe Nil
+
+    sub2.kill()
+    number.set(2)
+    stream.foreach(v => log += s"obs3: $v")
+    log.toList shouldBe List("obs3: 2")
+  }
 
   it("Signal.toStream: no glitch when starting several streams of the same signal") {
 

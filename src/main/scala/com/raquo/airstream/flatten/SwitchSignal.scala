@@ -18,7 +18,26 @@ class SwitchSignal[A](
 
   private var maybeCurrentSignalTry: js.UndefOr[Try[Signal[A]]] = js.undefined
 
-  private var innerSignalLastSeenUpdateId: Int = 0
+  /** `lastUpdateId` of the current inner signal that our current value is based on, or
+    * `-1` if we haven't used its value yet.
+    *
+    * If the parent's value is an error, there's no inner signal, so this is the parent's
+    * `lastUpdateId` instead.
+    */
+  private var innerSignalLastSeenUpdateId: Int = -1
+
+  private def lastUpdateIdOf(signalTry: Try[Signal[A]]): Int = {
+    signalTry.fold(_ => Protected.lastUpdateId(parent), Protected.lastUpdateId(_))
+  }
+
+  /** Get the inner signal's value (or the parent's error), and save its update ID. */
+  private def pullInnerValue(signalTry: Try[Signal[A]]): Try[A] = {
+    // `flatMap` catches the errors that `tryNow()` throws, e.g. in custom signals
+    val innerValue = signalTry.flatMap(_.tryNow())
+    // Read this after the value: if it's a strict signal, `tryNow()` can update it
+    innerSignalLastSeenUpdateId = lastUpdateIdOf(signalTry)
+    innerValue
+  }
 
   private def currentSignalTry: Try[Signal[A]] = maybeCurrentSignalTry.getOrElse {
     val initialSignal = parent.tryNow()
@@ -29,14 +48,22 @@ class SwitchSignal[A](
   private val internalEventObserver: InternalObserver[A] = InternalObserver.fromTry[A](
     onTry = (nextTry, _) => {
       // println(s"> init trx from $this SwitchSignal.onValue($nextTry)")
-      innerSignalLastSeenUpdateId = Protected.lastUpdateId(currentSignalTry.get)
-      Transaction(fireTry(nextTry, _))
+      val updateId = Protected.lastUpdateId(currentSignalTry.get)
+      // If we were started while the signal was emitting this update, we could have
+      // already used its value in `onWillStart`.
+      if (updateId != innerSignalLastSeenUpdateId) {
+        innerSignalLastSeenUpdateId = updateId
+        Transaction(fireTry(nextTry, _))
+      }
     }
   )
 
-  // #Note this is only used when getting the initial value of this signal
+  // This is only called if our value is read before we're started for the first time.
+  // Remember where the value came from, `onWillStart` needs to know if that has changed.
   override protected def initialValueFromParent(): Try[A] = {
-    parent.tryNow().flatMap(_.tryNow())
+    val signalTry = parent.tryNow()
+    maybeCurrentSignalTry = signalTry
+    pullInnerValue(signalTry)
   }
 
   override protected def onTry(nextParentValue: Try[Signal[A]], transaction: Transaction): Unit = {
@@ -66,27 +93,21 @@ class SwitchSignal[A](
 
     val nextSignalTry = parent.tryNow()
 
-    if (isSameSignal(nextSignalTry, currentSignalTry)) {
-      // println(" - same signal")
-      currentSignalTry.foreach(Protected.maybeWillStart)
-      val nextSignal = nextSignalTry.get // if isSameSignal is true, nextSignalTry is guaranteed Success()
-      val nextSignalLastUpdateId = Protected.lastUpdateId(nextSignal)
-      if (nextSignalLastUpdateId != innerSignalLastSeenUpdateId) {
-        setCurrentValue(nextSignal.tryNow())
-        innerSignalLastSeenUpdateId = nextSignalLastUpdateId
-      }
-
-    } else {
+    // Comparing with `!=`, not `isSameSignal` – that would treat every error as new,
+    // which is only right for events. Here, the same error is only an update if the
+    // parent's ID has changed, see below.
+    if (nextSignalTry != currentSignalTry) {
       // println(" - new signal")
       currentSignalTry.foreach(_.removeInternalObserver(internalEventObserver))
       maybeCurrentSignalTry = nextSignalTry
-
-      nextSignalTry.foreach(Protected.maybeWillStart)
-      setCurrentValue(nextSignalTry.flatMap(_.tryNow()))
-      innerSignalLastSeenUpdateId = nextSignalTry.map(Protected.lastUpdateId).getOrElse(0)
-
+      innerSignalLastSeenUpdateId = -1
       // `onStart` will add our observer to the next signal. Don't do it here, because we
       // might not start after all, and then `onStop` would not remove it.
+    }
+
+    nextSignalTry.foreach(Protected.maybeWillStart)
+    if (lastUpdateIdOf(nextSignalTry) != innerSignalLastSeenUpdateId) {
+      setCurrentValue(pullInnerValue(nextSignalTry))
     }
   }
 
@@ -111,9 +132,12 @@ class SwitchSignal[A](
       prevSignalTry.foreach(_.removeInternalObserver(internalEventObserver))
       maybeCurrentSignalTry = nextSignalTry
 
-      // This will be updated shortly in the transaction below
-      // I don't think we should be setting a real value until we actually emit the corresponding value.
-      innerSignalLastSeenUpdateId = 0
+      // We haven't used the next signal's value yet. If we're stopped before the
+      // transaction below runs, this makes us catch up when we're restarted.
+      // #TODO[Bug] Not if the previous signal's event is still on its way to us: then
+      //  `internalEventObserver` replaces this ID, and we keep the previous signal's
+      //  value.
+      innerSignalLastSeenUpdateId = -1
 
       // Update this signal's value with nextSignal's current value (or an error if we don't have nextSignal)
 
@@ -131,15 +155,10 @@ class SwitchSignal[A](
         //    emitting subsequent updates to it that might have been triggered by starting it.
         //    Prior to Airstream 15.0.0 the next signal's initial value would have been missed in such cases.
 
-        // #TODO[Integrity] Is it possible for this SwitchSignal to stop after
-        //  this transaction is created but before it executes, for some reason?
-        //  - If no, then we don't need the isStarted check.
         if (isStarted) {
           nextSignalTry.foreach(Protected.maybeWillStart)
 
-          fireTry(nextSignalTry.flatMap(_.tryNow()), trx) // #Note[onStart,trx,loop]
-
-          innerSignalLastSeenUpdateId = nextSignalTry.map(Protected.lastUpdateId).getOrElse(0)
+          fireTry(pullInnerValue(nextSignalTry), trx) // #Note[onStart,trx,loop]
 
           nextSignalTry.foreach(_.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false))
         }
