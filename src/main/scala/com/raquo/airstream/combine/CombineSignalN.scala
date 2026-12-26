@@ -20,18 +20,15 @@ class CombineSignalN[A, Out](
   override protected val topoRank: Int = Protected.maxTopoRank(0, parents) + 1
 
   override protected val parentObservers: JsArray[InternalParentObserver[?]] = {
-    parents.mapWithIndex { (parent, ix) =>
-      InternalParentObserver.fromTry[A](parent, (_, trx) => {
-        _parentLastUpdateIds.update(ix, Protected.lastUpdateId(parent)) // #TODO[Test] Note 100% sure that we need to be doing this. No test catches the difference right now.
-        onInputsReady(trx)
-      })
+    parents.map { parent =>
+      InternalParentObserver.fromTry[A](parent, (_, trx) => onInputsReady(trx))
     }
   }
 
   override protected def inputsReady: Boolean = true
 
   override protected def combinedValue: Try[Out] = {
-    CombineObservable.jsArrayCombinator(parents.map(_.tryNow()), combinator)
+    CombineObservable.jsArrayCombinator(currentParentValues(), combinator)
   }
 
   override protected def currentValueFromParents(): Try[Out] = combinedValue

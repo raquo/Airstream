@@ -51,11 +51,7 @@ class SampleCombineSignalN[A, Out](
   }
 
   override protected def combinedValue: Try[Out] = {
-    val values = JsArray(samplingSignal.tryNow())
-    sampledSignals.forEach { sampledSignal =>
-      values.push(sampledSignal.tryNow())
-    }
-    CombineObservable.jsArrayCombinator(values, combinator)
+    CombineObservable.jsArrayCombinator(currentParentValues(), combinator)
   }
 
   override protected def currentValueFromParents(): Try[Out] = combinedValue

@@ -24,23 +24,25 @@ trait CombineObservable[A] extends SyncObservable[A] { this: WritableObservable[
 
   /** Implementations should call this instead of .fireValue() / .fireTry()
     * Transaction will call `syncFire` when it's time, and that in turn will
-    * evaluate maybeCombinedValue and call .fireTry()
+    * evaluate combinedValue and call .fireTry()
     */
   protected def onInputsReady(transaction: Transaction): Unit = {
-    if (!transaction.containsPendingObservable(this)) {
-      // println(s"Marking CombineObs($id) as pending in TRX(${transaction.id})")
-      transaction.enqueuePendingObservable(this)
-    }
+    markAsPendingIn(transaction)
   }
 
   /** This method is called after this pending observable has been resolved */
   override private[airstream] def syncFire(transaction: Transaction): Unit = {
-    // Keep this defensive readiness check; readiness is inexpensive to test.
-    if (inputsReady) {
-      fireTry(combinedValue, transaction)
-    } else {
-      // Users, please report this warning to me if you see it.
-      dom.console.warn("CombineObservable: inputs not ready when syncFire")
+    // If we were stopped since we became pending, some of our parents may have stopped
+    // too, before they got to update. Don't combine their values then, they might not
+    // belong together. Signals will catch up with their parents when they're restarted.
+    if (isStarted) {
+      // Keep this defensive readiness check; readiness is inexpensive to test.
+      if (inputsReady) {
+        fireTry(combinedValue, transaction)
+      } else {
+        // Users, please report this warning to me if you see it.
+        dom.console.warn("CombineObservable: inputs not ready when syncFire")
+      }
     }
   }
 

@@ -71,7 +71,12 @@ class ConcurrentStream[A](
   }
 
   override protected def onNext(nextStream: EventStream[A], transaction: Transaction): Unit = {
-    maybeAddStream(nextStream, addInternalObserver = true)
+    // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
+    // another observer of the same event, or while stopping the inner streams. If we
+    // started `nextStream` then, nothing would ever stop it.
+    if (isStarted) {
+      maybeAddStream(nextStream, addInternalObserver = true)
+    }
   }
 
   override protected def onError(nextError: Throwable, transaction: Transaction): Unit = {

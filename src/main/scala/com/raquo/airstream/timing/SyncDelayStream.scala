@@ -22,9 +22,7 @@ class SyncDelayStream[A](
 
   override protected def onTry(nextValue: Try[A], transaction: Transaction): Unit = {
     // dom.console.log(s"> ${this} > onTry > ${nextValue}")
-    if (!transaction.containsPendingObservable(this)) {
-      transaction.enqueuePendingObservable(this)
-    }
+    markAsPendingIn(transaction)
     maybePendingValue = nextValue
   }
 

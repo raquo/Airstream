@@ -43,7 +43,12 @@ class SwitchSignalStream[A](
   }
 
   override protected def onTry(nextSignalTry: Try[Signal[A]], transaction: Transaction): Unit = {
-    switchToSignal(nextSignalTry)
+    // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
+    // another observer of the same event, or while stopping the inner signal. If we
+    // switched then, we would briefly start the current signal again.
+    if (isStarted) {
+      switchToSignal(nextSignalTry)
+    }
   }
 
   private def switchToSignal(

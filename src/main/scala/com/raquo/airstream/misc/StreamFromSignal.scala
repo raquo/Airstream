@@ -60,10 +60,15 @@ class StreamFromSignal[A](
   }
 
   override protected def onTry(nextValue: Try[A], transaction: Transaction): Unit = {
-    fireTry(nextValue, transaction)
-    lastSeenParentUpdateId = Protected.lastUpdateId(parent)
-    isFirstPull = false
-    hasEmittedEvents = true
+    // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
+    // another observer of the same event. Don't mark the update as seen then, so that
+    // we emit it when we're started again.
+    if (isStarted) {
+      fireTry(nextValue, transaction)
+      lastSeenParentUpdateId = Protected.lastUpdateId(parent)
+      isFirstPull = false
+      hasEmittedEvents = true
+    }
   }
 
 }
