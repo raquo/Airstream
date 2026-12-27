@@ -374,7 +374,11 @@ class AddingObserverSpec extends UnitSpec with FailOnUnhandledErrors {
       log += s"obs2: $v"
       owner.killSubscriptions()
     }
-    assert(log.flush() == "obs2: 0, b-start-1, b-stop-1")
+    // Ideally, `b` would not start here, see "source starts and stops if its only observer
+    // removes itself on its first value" above.
+    withClue("[known limitation] ") {
+      assert(log.flush() == "obs2: 0, b-start-1, b-stop-1")
+    }
 
     switched.addObserver(log.observer("obs3"))
     assert(log.flush() == "obs3: 0, b-start-2")

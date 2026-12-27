@@ -619,10 +619,9 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   // When it switches, it stops observing the parent as an inner observable, but still
-  // gets the event that made it switch.
+  // gets the event that made it switch. `flatMapSwitch` into a signal ignores it.
 
-  // Ideally, `obs` would only get 100 when it switches, and never 2.
-  it("[known limitation] signal.flatMapSwitch(signal): switches away from the parent, but still emits its event") {
+  it("signal.flatMapSwitch(signal): switches away from the parent, does not emit its event") {
     val f = new Fixture(identity)
     import f._
     val number = Var(1)
@@ -631,14 +630,12 @@ class StoppedByParentEventSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs: 1")
 
     number.set(2)
-    assert(log.flush() == "obs: 100, obs: 2")
+    assert(log.flush() == "obs: 100")
 
-    // It did switch, so it doesn't get 3
     number.set(3)
     assert(log.flush() == "obs: 100")
   }
 
-  // The event comes after we've emitted the new signal's value, so we ignore it.
   it("stream.flatMapSwitch(signal): switches away from the parent, does not emit its event") {
     val f = new Fixture(identity)
     import f._

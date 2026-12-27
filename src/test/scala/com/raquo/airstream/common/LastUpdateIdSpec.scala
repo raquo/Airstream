@@ -368,8 +368,6 @@ class LastUpdateIdSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs2: 3")
   }
 
-  // Starting the inner signal evaluates its initial value again, so `addObserver` throws
-  // too. That's not what we're testing here.
   List(false, true).foreach { isRestarted =>
     it(s"signal.flatMapSwitch(signal): emits the error if a custom inner signal's initial value throws (isRestarted = $isRestarted)") {
       val f = new Fixture
@@ -383,7 +381,11 @@ class LastUpdateIdSpec extends UnitSpec with FailOnUnhandledErrors {
         parent.set(inner)
       }
 
-      assert(Try(start("obs2", switched)) == Failure(ExpectedError("initial")))
+      // Ideally, `addObserver` would not throw. But starting a custom signal evaluates its
+      // initial value again.
+      withClue("[known limitation] ") {
+        assert(Try(start("obs2", switched)) == Failure(ExpectedError("initial")))
+      }
       assert(log.flush() == "obs2: ERR initial")
     }
   }
