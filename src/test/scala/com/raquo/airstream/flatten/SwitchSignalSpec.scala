@@ -688,7 +688,7 @@ class SwitchSignalSpec extends UnitSpec {
     assertEquals(effects.toList, List(Effect("result", -1)))
     effects.clear()
 
-    // Switch (online, via switchToSignalOnline's `trx` block) to an inner signal whose
+    // Switch (online, via switchToSignal's `trx` block) to an inner signal whose
     // *initial* value is 0, but whose start schedules updates 1, 2, 3 (the fromSeq
     // events) in subsequent transactions. The initial value (0) must be emitted first,
     // before those updates — not missed (a pre-Airstream-15 regression).
