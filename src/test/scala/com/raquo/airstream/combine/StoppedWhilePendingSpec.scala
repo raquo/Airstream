@@ -707,7 +707,10 @@ class StoppedWhilePendingSpec extends UnitSpec with FailOnUnhandledErrors {
         () => bus.emit(3),
         () => other.emit(7)
       ).map { step => step(); log.flush() }
-      assert(actual == restartedPending)
+      // Only `combineWithFn` emits the event twice, see the comment in `streamCases`
+      withClue(if (name == "combineWithFn") "[known bug] " else "") {
+        assert(actual == restartedPending)
+      }
     }
   }
 

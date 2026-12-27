@@ -563,9 +563,9 @@ class DynamicSubscriptionSpec extends OwnershipSpec {
     f.assertOwner(isActive = true, numSubscriptions = 0)
   }
 
-  // #TODO[Bug] To be reviewed: this pins the current behaviour, but we probably shouldn't
-  //  report an error here. We don't when the owner's deactivation triggers this cleanup.
-  it("double kill is reported - inside the cleanup that was triggered by the first kill()") {
+  // Ideally, we wouldn't report an error here, same as when the owner's deactivation
+  // triggers this cleanup. But this is invalid usage, and nothing else is affected.
+  it("[known limitation] double kill is reported - inside the cleanup that was triggered by the first kill()") {
     val f = new Fixture
     f.addSub("1") {
       f.kill("1")

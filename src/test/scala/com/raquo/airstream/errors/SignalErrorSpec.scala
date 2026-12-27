@@ -214,7 +214,9 @@ class SignalErrorSpec extends UnitSpec with BeforeAndAfter {
     )
   }
 
-  it("scanLeft perma-breaks on error in initial value (note: use scanLeftRecover to handle it)") {
+  // Ideally, this would recover when the parent emits a good value. But there is no
+  // good value to continue from, so every update emits the initial error again.
+  it("[known limitation] scanLeft perma-breaks on error in initial value (note: use scanLeftRecover to handle it)") {
 
     val bus = new EventBus[Int]
 

@@ -176,8 +176,13 @@ class SingleParentSignalSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.toList == List("obs1: 10", "child: 11"))
       log.clear()
 
+      // #TODO[Bug] If `obs2` starts with 20, it should not get 20 again. But it's added
+      //  while the signal's update is on its way, so it also gets that. This affects all
+      //  signals.
       set(2)
-      assert(log.toList == List(s"obs2: $obs2Initial", "obs2: 20", "child: 21"))
+      withClue(if (obs2Initial == 20) "[known bug] " else "") {
+        assert(log.toList == List(s"obs2: $obs2Initial", "obs2: 20", "child: 21"))
+      }
       log.clear()
       set(3)
       assert(log.toList == List("obs2: 30", "child: 31"))
@@ -189,7 +194,7 @@ class SingleParentSignalSpec extends UnitSpec with FailOnUnhandledErrors {
     test(regularSource.map(_ * 10), regularSource, bus.emit(_))(obs2Initial = 10)
 
     val sourceVar = Var(1)
-    // #Note: `obs2` gets the event twice. That's a known bug that affects all signals.
+    // A strict signal has the new value as soon as `obs2` reads it
     test(sourceVar.signal.map(_ * 10), sourceVar.signal, sourceVar.set)(obs2Initial = 20)
   }
 

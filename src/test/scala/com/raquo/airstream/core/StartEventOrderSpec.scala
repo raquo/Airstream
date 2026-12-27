@@ -226,9 +226,10 @@ class StartEventOrderSpec extends UnitSpec with FailOnUnhandledErrors {
     log.toList
   }
 
-  it("two custom sources with related values have a glitch when combined") {
-    // Not ideal, but this happens on every update, not just on start, so batching start
-    // events is not the solution. See the next test for that.
+  it("[known limitation] two custom sources with related values have a glitch when combined") {
+    // Ideally, this would not emit ("Bob", 30) and ("Cat", 40). But each source emits in
+    // its own transaction. This happens on every update, not just on start, so batching
+    // start events is not the solution. See the next test for that.
     // #Batching: no ("Cat", 40) on restart, but the same glitch on update
     logPersonStore { store =>
       store.stream(_.name).combineWith(store.stream(_.age))
@@ -290,16 +291,18 @@ class StartEventOrderSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   it("toStream and restarted updates emit before an earlier Var update") {
-    // This doesn't match the order of the code, which can be surprising, but it's
-    // consistent: first catch up with the state, then process new updates. See the next
-    // test for a case where this matters.
+    // With `shared`, this doesn't match the order of the code, which can be surprising.
+    // We could also send the Var update first. But the current order is consistent:
+    // first catch up with the state, then process new updates. See the next test for
+    // a case where this matters.
     // #Batching: same. Compare to "event emitted on start is sent after an earlier
     // Var update" above.
     for {
       isShared <- List(true, false)
       (name, stream) <- makeCatchingUpStreams(initial = "initial", value = "loaded")
     } {
-      withClue(s"[$name, isShared = $isShared] ") {
+      val label = if (isShared) "[characterization] " else ""
+      withClue(s"$label[$name, isShared = $isShared] ") {
         val v = Var("initial")
         Transaction.onStart.shared({
           v.set("loading")
@@ -343,7 +346,8 @@ class StartEventOrderSpec extends UnitSpec with FailOnUnhandledErrors {
       isShared <- List(true, false)
       (name, stream) <- makeCatchingUpStreams(initial = 0, value = 2)
     } {
-      withClue(s"[$name, isShared = $isShared] ") {
+      val label = if (isShared) "[characterization] " else ""
+      withClue(s"$label[$name, isShared = $isShared] ") {
         val log = mutable.Buffer[Int]()
         val owner = new TestableOwner
         val bus = new EventBus[Int]

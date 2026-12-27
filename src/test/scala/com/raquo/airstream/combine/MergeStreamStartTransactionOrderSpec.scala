@@ -118,7 +118,9 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
 
   // --- Parent started earlier in the same `shared` block (#144) ---
 
-  it("inside onStart.shared, merge emits in the order in which its parents were started") {
+  // We could also emit in the order of `merge` arguments here. We emit in the order in
+  // which the parents were started, because each event has its own transaction.
+  it("[characterization] inside onStart.shared, merge emits in the order in which its parents were started") {
     // #Batching: 1, 2 for the first pair of streams, as requested in #144, but the other
     // two were the same as now. So, adding `.map` or a second event changed the order.
     val cases = List(
@@ -153,7 +155,8 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     }
   }
 
-  it("inside onStart.shared, merging a derived stream instead of the started one doesn't affect the order") {
+  // Same as above: we could also emit in the order of `merge` arguments.
+  it("[characterization] inside onStart.shared, merging a derived stream instead of the started one doesn't affect the order") {
     // stream2 is still started first, regardless of when `stream2.map` is started
     // #Batching: 1, 2
     val events = mutable.Buffer[Int]()
@@ -211,13 +214,16 @@ class MergeStreamStartTransactionOrderSpec extends UnitSpec {
     } shouldBe List("a1", "b1", "a2", "b2")
 
     // Exception: the same source, but each stream emits in its own new transaction.
-    // Those are created in the order in which the streams were started.
-    log { bus =>
-      (
-        bus.events.flatMapSwitch(n => EventStream.fromValue(s"a$n")),
-        bus.events.flatMapSwitch(n => EventStream.fromValue(s"b$n"))
-      )
-    } shouldBe List("b1", "a1", "b2", "a2")
+    // Those are created in the order in which the streams were started. We could also
+    // emit in the order of `merge` arguments, like above.
+    withClue("[characterization] ") {
+      log { bus =>
+        (
+          bus.events.flatMapSwitch(n => EventStream.fromValue(s"a$n")),
+          bus.events.flatMapSwitch(n => EventStream.fromValue(s"b$n"))
+        )
+      } shouldBe List("b1", "a1", "b2", "a2")
+    }
   }
 
   // --- Contrast: signal.updates orders by topoRank, NOT start order ----------

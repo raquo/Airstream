@@ -76,13 +76,12 @@ class BimapVarSpec extends UnitSpec with BeforeAndAfter {
 
     // --
 
-    // #TODO[API] err_x2 is not sent to unhandled errors, even though
-    //  we may expect it to. This is because it's usually done in
-    //  `notifyObservers`, whereas we're updating the derived signal
-    //  using the pull (`pullFromParent`) mechanism, so
-    //  `notifyObservers` is never called. Not yet sure if it's possible to
-    //  improve on this. Same issue would apply to other lazy derived
-    //  vars as well.
+    // Ideally, all errors in this test would be sent to unhandled errors, because nobody
+    // observes these vars. But since v18.0.0-M3, signals without observers don't report
+    // their errors, because it's normal to use a `LazyStrictSignal` without observers.
+    // See `AirstreamError.PRE_V18_STRICT_SIGNAL_ERROR_REPORTING`.
+    // Even with that flag, err_x2 would not be reported: `intVar` computes its value
+    // when we read it (see `pullFromParent`), and that doesn't call `notifyObservers`.
 
     fooVar.set(Foo(2))
 
@@ -117,7 +116,9 @@ class BimapVarSpec extends UnitSpec with BeforeAndAfter {
     assertEquals(fooVar.tryNow(), Failure(err_x5))
     assertEquals(intVar.tryNow(), Failure(err_x5))
 
-    assert(errorEffects.toList == Nil)
+    withClue("[known limitation] ") {
+      assert(errorEffects.toList == Nil)
+    }
 
     // assertEquals(
     //   errorEffects.toList,
@@ -141,7 +142,9 @@ class BimapVarSpec extends UnitSpec with BeforeAndAfter {
     assertEquals(fooVar.tryNow(), Failure(err1))
     assertEquals(intVar.tryNow(), Failure(err1))
 
-    assert(errorEffects.toList == Nil)
+    withClue("[known limitation] ") {
+      assert(errorEffects.toList == Nil)
+    }
 
     // assertEquals(
     //   errorEffects.toList,
@@ -158,7 +161,9 @@ class BimapVarSpec extends UnitSpec with BeforeAndAfter {
     assertEquals(fooVar.tryNow(), Failure(err2))
     assertEquals(intVar.tryNow(), Failure(err2))
 
-    assert(errorEffects.toList == Nil)
+    withClue("[known limitation] ") {
+      assert(errorEffects.toList == Nil)
+    }
 
     // assertEquals(
     //   errorEffects.toList,

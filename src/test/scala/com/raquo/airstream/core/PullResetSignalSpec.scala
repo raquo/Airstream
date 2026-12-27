@@ -343,9 +343,9 @@ class PullResetSignalSpec extends UnitSpec with FailOnUnhandledErrors {
 
     v.set(-2)
 
-    // #Warning This is a known glitch with a known workaround: of all the new observers,
-    //  only the first one manages to receive the sync event from `changes`. This is
-    //  because the whole onWillStart / onStart loop completes before the other observers
+    // #Warning This is a known glitch with a known workaround: ideally, all the new
+    //  observers would get the sync event from `changes`, but only the first one does.
+    //  This is because the whole onWillStart / onStart loop completes before the others
     //  are added, and even though the event is emitted in a Transaction, in this case,
     //  the transaction payload is executed immediately without delay, because there is
     //  no current transaction that we need to wait for.
@@ -358,9 +358,11 @@ class PullResetSignalSpec extends UnitSpec with FailOnUnhandledErrors {
       combined.addObserver(Observer.empty)(owner)
     )
 
-    log.toList shouldBe List(
-      "-2 isPositive = false"
-    )
+    withClue("[known limitation] ") {
+      log.toList shouldBe List(
+        "-2 isPositive = false"
+      )
+    }
     log.clear()
 
     // --

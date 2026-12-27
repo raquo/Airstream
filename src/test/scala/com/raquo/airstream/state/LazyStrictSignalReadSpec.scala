@@ -71,9 +71,13 @@ class LazyStrictSignalReadSpec extends UnitSpec with FailOnUnhandledErrors {
     }
     assert(log.flush() == "obs1: 1")
 
-    // #Note: `obs2` gets the event twice. That's a known bug that affects all signals.
+    // #TODO[Bug] `obs2` should get 2 only once: as its initial value. But it's added
+    //  while the signal's update is on its way, so it also gets that. This affects all
+    //  signals.
     sourceVar.set(2)
-    assert(log.flush() == "obs2: 2, obs1: 2, obs2: 2")
+    withClue("[known bug] ") {
+      assert(log.flush() == "obs2: 2, obs1: 2, obs2: 2")
+    }
     sourceVar.set(3)
     assert(log.flush() == "obs1: 3, obs2: 3")
   }

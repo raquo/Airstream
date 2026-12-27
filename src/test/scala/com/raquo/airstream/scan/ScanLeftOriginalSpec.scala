@@ -536,7 +536,9 @@ class ScanLeftOriginalSpec extends UnitSpec {
     )
   }
 
-  it("EventStream.scanLeft(resumeOnErrors = true) unrecoverable if initial value is error") {
+  // Ideally, this would recover when the parent emits a good value. But there is no
+  // good value to continue from, so every update emits the initial error again.
+  it("[known limitation] EventStream.scanLeft(resumeOnErrors = true) unrecoverable if initial value is error") {
     // Not like we WANT this, but just asserting that it does behave this way.
     // If we make the scanLeft initial argument by-name, we will expose ourselves to this scenario.
 
@@ -616,7 +618,9 @@ class ScanLeftOriginalSpec extends UnitSpec {
     effects.clear()
   }
 
-  it("Signal.scanLeft(resumeOnErrors = true) unrecoverable if initial value is error") {
+  // Ideally, this would recover when the parent emits a good value. But there is no
+  // good value to continue from, so every update emits the initial error again.
+  it("[known limitation] Signal.scanLeft(resumeOnErrors = true) unrecoverable if initial value is error") {
     // Not like we WANT this, but just asserting that it does behave this way.
     // If we make the scanLeft initial argument by-name, we will expose ourselves to this scenario.
 

@@ -99,9 +99,11 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
     //  This "zoomIn-20" calculation is redundant and thus undesirable,
     //  but I don't see an elegant way to fix it. zoomPure is
     //  supposed to be pure, so it's not a big deal I think.
-    assert(effects.toList == List(
-      "zoomIn-20"
-    ))
+    withClue("[known limitation] ") {
+      assert(effects.toList == List(
+        "zoomIn-20"
+      ))
+    }
     effects.clear()
 
     // --
@@ -121,9 +123,11 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
     assert(d.now() == 21)
     assert(d.signal.now() == 21)
 
-    assert(effects.toList == List(
-      "zoomIn-21" // #TODO this one is also undesirable, see TODO comment above.
-    ))
+    withClue("[known limitation] ") {
+      assert(effects.toList == List(
+        "zoomIn-21" // #TODO this one is also undesirable, see TODO comment above.
+      ))
+    }
     effects.clear()
 
     // --
@@ -143,9 +147,11 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
     assert(d.now() == 22)
     assert(d.signal.now() == 22)
 
-    assert(effects.toList == List(
-      "zoomIn-22" // #TODO this one is also undesirable, see TODO comment above.
-    ))
+    withClue("[known limitation] ") {
+      assert(effects.toList == List(
+        "zoomIn-22" // #TODO this one is also undesirable, see TODO comment above.
+      ))
+    }
     effects.clear()
 
     // --
@@ -372,7 +378,8 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
 
     d.set(34)
 
-    // #TODO This is different from DerivedVar, which throws an error in this case – intentional?
+    // This is intentional: unlike DerivedVar, we can update LazyDerivedVar even if it
+    // has no observers. DerivedVar reports an error in this case.
     assert(effects.toList == List(
       "zoomOut-Form(34)"
     ))
@@ -925,20 +932,20 @@ class LazyDerivedVarSpec extends UnitSpec with BeforeAndAfter {
 
     // -- Update the error in the derived var
 
-    // #TODO[API] Not sure what the desired behaviour here would be.
-    //  Would we want to replace err1 with err2 in `s` and `d` vars? but we can't,
-    //  because zooming out currently requires parent's value. Perhaps we should have
-    //  a separate channel for zooming out errors? But I'm not sure what exactly the API
-    //  should look like.
+    // Ideally, this would probably replace err2 with err1 in both vars. But zooming out
+    // requires the parent's value, and it doesn't have one. Perhaps we could have a
+    // separate channel for zooming out errors, but it's not clear what the API would be.
 
     d.tryUpdate(_ => Failure(err1))
 
-    assert(s.tryNow() == Failure(err2))
-    assert(d.tryNow() == Failure(err2))
+    withClue("[known limitation] ") {
+      assert(s.tryNow() == Failure(err2))
+      assert(d.tryNow() == Failure(err2))
 
-    assert(errorEffects.toList == List(
-      Effect("unhandled", VarError("Unable to zoom out of lazy derived var when the parent var is failed.", Some(err2)))
-    ))
+      assert(errorEffects.toList == List(
+        Effect("unhandled", VarError("Unable to zoom out of lazy derived var when the parent var is failed.", Some(err2)))
+      ))
+    }
 
     errorEffects.clear()
   }

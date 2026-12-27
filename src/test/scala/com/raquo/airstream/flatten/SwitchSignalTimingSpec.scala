@@ -160,12 +160,10 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     start("obs", x.signal.combineWith(y))
     assert(log.flush() == "obs: (1,1)")
 
-    // Ideally, `combineWith` would only emit (2,2), but `y` updates in a new transaction.
+    // `y` updates in a new transaction, so `combineWith` emits twice, as expected.
     // What matters here is that (2,2) comes last.
     x.set(2)
-    withClue("[known limitation] ") {
-      assert(log.flush() == "obs: (2,1), obs: (2,2)")
-    }
+    assert(log.flush() == "obs: (2,1), obs: (2,2)")
   }
 
   // The previous signal's event was already on its way when we switched, so it's

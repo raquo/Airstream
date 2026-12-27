@@ -34,8 +34,10 @@ class SampleCombineStartOrderSpec extends UnitSpec {
     log.toList shouldBe List(("x", 1))
   }
 
-  it("samples the initial value of a signal that updates on start, however it does that") {
-    // This is not ideal, but it's consistent, and can be avoided – see the next test.
+  it("[known limitation] samples the initial value of a signal that updates on start, however it does that") {
+    // Ideally, this would sample the updated value, 20. But every event emitted on start
+    // has its own transaction, and the sampling stream emits first. This is consistent,
+    // and can be avoided – see the next test.
     // #Batching: (10, 20) for the first stream, but still (10, 0) for the other two.
     val sampledStreams = List(
       "one event" -> (() => EventStream.fromValue(20)),
@@ -119,7 +121,7 @@ class SampleCombineStartOrderSpec extends UnitSpec {
     log.toList shouldBe List((1, 100))
   }
 
-  it("signal.toStream samples the initial value of a signal that updates on start") {
+  it("[known limitation] signal.toStream samples the initial value of a signal that updates on start") {
     // Similar to "samples the initial value of a signal that updates on start…" above
     // #Batching: (5, 1)
     val log = mutable.Buffer[(Int, Int)]()
@@ -131,9 +133,9 @@ class SampleCombineStartOrderSpec extends UnitSpec {
     log.toList shouldBe List((5, 0))
   }
 
-  it("combining signals that update on start emits an intermediate state") {
-    // Not ideal, but each update has its own transaction, as if they came from two
-    // unrelated event buses.
+  it("[known limitation] combining signals that update on start emits an intermediate state") {
+    // Ideally, this would not emit (1, 0). But each update has its own transaction, as
+    // if they came from two unrelated event buses.
     // #Batching: no (1, 0)
     val log = mutable.Buffer[(Int, Int)]()
 

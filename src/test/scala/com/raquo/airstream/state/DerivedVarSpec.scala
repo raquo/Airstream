@@ -232,17 +232,20 @@ class DerivedVarSpec extends UnitSpec with BeforeAndAfter {
 
     d.set(34)
 
-    // See comments in DerivedVar regarding error behaviour
+    // Ideally, this would update both vars, like it does in LazyDerivedVar. But
+    // DerivedVar can't be updated without observers. See comments in DerivedVar
+    // regarding error behaviour.
+    withClue("[known limitation] ") {
+      assert(s.now() == Form(2))
+      assert(s.signal.now() == Form(2))
 
-    assert(s.now() == Form(2))
-    assert(s.signal.now() == Form(2))
+      assert(d.now() == 2)
+      assert(d.signal.now() == 2)
 
-    assert(d.now() == 2)
-    assert(d.signal.now() == 2)
-
-    assert(errorEffects.toList == List(
-      Effect("unhandled", VarError("Unable to set current value Success(34) on inactive derived var", None))
-    ))
+      assert(errorEffects.toList == List(
+        Effect("unhandled", VarError("Unable to set current value Success(34) on inactive derived var", None))
+      ))
+    }
 
     errorEffects.clear()
   }
@@ -432,20 +435,20 @@ class DerivedVarSpec extends UnitSpec with BeforeAndAfter {
 
     // -- Update the error in the derived var
 
-    // #TODO[API] Not sure what the desired behaviour here would be.
-    //  Would we want to replace err1 with err2 in `s` and `d` vars? but we can't,
-    //  because zooming out currently requires parent's value. Perhaps we should have
-    //  a separate channel for zooming out errors? But I'm not sure what exactly the API
-    //  should look like.
+    // Ideally, this would probably replace err2 with err1 in both vars. But zooming out
+    // requires the parent's value, and it doesn't have one. Perhaps we could have a
+    // separate channel for zooming out errors, but it's not clear what the API would be.
 
     d.tryUpdate(_ => Failure(err1))
 
-    assert(s.tryNow() == Failure(err2))
-    assert(d.tryNow() == Failure(err2))
+    withClue("[known limitation] ") {
+      assert(s.tryNow() == Failure(err2))
+      assert(d.tryNow() == Failure(err2))
 
-    assert(errorEffects.toList == List(
-      Effect("unhandled", VarError("Unable to zoom out of derived var when the parent var is failed.", Some(err2)))
-    ))
+      assert(errorEffects.toList == List(
+        Effect("unhandled", VarError("Unable to zoom out of derived var when the parent var is failed.", Some(err2)))
+      ))
+    }
 
     errorEffects.clear()
   }

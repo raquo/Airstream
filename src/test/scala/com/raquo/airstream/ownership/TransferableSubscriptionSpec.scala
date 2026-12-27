@@ -840,7 +840,9 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
     assert(owner1.numSubscriptions == 2)
     assert(owner2.numSubscriptions == 3)
 
-    withClue("stays inactive under an active owner (known limitation of refusing the activation):") {
+    // Ideally, it would be active, like its owner. But we refuse to activate a
+    // subscription inside its own `deactivate()`, and nothing activates it after that.
+    withClue("[known limitation] stays inactive under an active owner:") {
       t.assertSub(ActivationState.Inactive, hasOwner = true)
       assert(t.sub.currentOwnerActivationState.contains(owner2.activationState))
       t.sub.setOwner(owner2)
@@ -2160,7 +2162,11 @@ class TransferableSubscriptionSpec extends OwnershipSpec {
 
     parent1.deactivate()
     assertUnhandledErrors(deactivatingMessage)
-    node.assertUnmounted()
+    // Ideally, `node` would be mounted, like its parent. But we refuse to activate a
+    // subscription inside its own `deactivate()`, and nothing activates it after that.
+    withClue("[known limitation] ") {
+      node.assertUnmounted()
+    }
     siblingBefore.assertMounted()
     siblingAfter.assertMounted()
     assertInactive(parent1)

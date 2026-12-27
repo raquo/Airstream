@@ -218,10 +218,13 @@ class LastUpdateIdSpec extends UnitSpec with FailOnUnhandledErrors {
     page.signal.foreach(p => if (p == 2) split.foreach(_ => ()))
     assert(log.flush() == "-")
 
-    // Known limitation of `combineWith`, not of `split`: ideally, this would only get "2b".
-    // "2a" has the new `page`, but the old `name`, because `name` hasn't emitted yet.
+    // This is a limitation of `combineWith`, not of `split`: ideally, this would only
+    // get "2b". "2a" has the new `page`, but the old `name`, because `name` hasn't
+    // emitted yet.
     Var.set(page -> 2, name -> "b")
-    assert(log.flush() == "child: (1,2a), child: (1,2b)")
+    withClue("[known limitation] ") {
+      assert(log.flush() == "child: (1,2a), child: (1,2b)")
+    }
 
     name.set("c")
     assert(log.flush() == "child: (1,2c)")
