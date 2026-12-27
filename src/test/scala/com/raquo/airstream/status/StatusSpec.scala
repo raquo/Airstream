@@ -36,6 +36,11 @@ class StatusSpec extends AsyncUnitSpec with BeforeAndAfter {
 
     // --
 
+    // Set this timer before the stream sets its own, so that it always fires first
+    val notResolvedYet = delay {
+      assert(effects.isEmpty)
+    }
+
     bus.emit(1)
 
     assertEquals(
@@ -47,9 +52,7 @@ class StatusSpec extends AsyncUnitSpec with BeforeAndAfter {
     effects.clear()
 
     for {
-      _ <- delay {
-        assert(effects.isEmpty)
-      }
+      _ <- notResolvedYet
 
       _ <- delay(30) {
         assertEquals(

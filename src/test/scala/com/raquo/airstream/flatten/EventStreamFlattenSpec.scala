@@ -8,7 +8,6 @@ import com.raquo.airstream.ownership.Owner
 
 import scala.annotation.nowarn
 import scala.collection.mutable
-import scala.concurrent.Future
 
 class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
 
@@ -88,22 +87,6 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     effects.toList shouldBe range.map(i => Effect("obs0", i * 3 * 7))
   }
 
-  /** Emits the given events one by one, waiting for a `delay(0)` timer after each one.
-    *
-    * Timers with equal delays fire in the order they were set, and JS runs all pending
-    * promise callbacks between them. So, if emitting an event creates a stream from a
-    * `delay(0)` future, that stream emits before the next event here, even on a busy
-    * machine. Don't use longer delays in such futures.
-    */
-  private def emitInOrder(events: (EventBus[Int], Int)*): Future[Unit] = {
-    events.foldLeft(Future.unit) { case (previous, (bus, value)) =>
-      previous.flatMap { _ =>
-        bus.emit(value)
-        delay(0)(())
-      }
-    }
-  }
-
   it("async map-flatten") {
     implicit val owner: Owner = new TestableOwner
 
@@ -123,18 +106,18 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    emitInOrder(
-      outerBus -> 1,
-      innerBus1 -> 1,
-      innerBus1 -> 2,
+    runInOrder(
+      () => outerBus.emit(1),
+      () => innerBus1.emit(1),
+      () => innerBus1.emit(2),
       // --
-      outerBus -> 2,
-      innerBus2 -> 1,
-      innerBus2 -> 2,
+      () => outerBus.emit(2),
+      () => innerBus2.emit(1),
+      () => innerBus2.emit(2),
       // --
-      outerBus -> 3,
-      innerBus3 -> 1,
-      innerBus3 -> 2,
+      () => outerBus.emit(3),
+      () => innerBus3.emit(1),
+      () => innerBus3.emit(2),
     ).flatMap { _ =>
       // Wait a bit to make sure that no unexpected events arrive late
       delay(20) {
@@ -172,18 +155,18 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    emitInOrder(
-      outerBus -> 1,
-      innerBus1 -> 1,
-      innerBus1 -> 2,
+    runInOrder(
+      () => outerBus.emit(1),
+      () => innerBus1.emit(1),
+      () => innerBus1.emit(2),
       // --
-      outerBus -> 2,
-      innerBus2 -> 1,
-      innerBus2 -> 2,
+      () => outerBus.emit(2),
+      () => innerBus2.emit(1),
+      () => innerBus2.emit(2),
       // --
-      outerBus -> 3,
-      innerBus3 -> 1,
-      innerBus3 -> 2,
+      () => outerBus.emit(3),
+      () => innerBus3.emit(1),
+      () => innerBus3.emit(2),
     ).flatMap { _ =>
       // Wait a bit to make sure that no unexpected events arrive late
       delay(20) {
@@ -258,18 +241,18 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    emitInOrder(
-      outerBus -> 1,
-      innerBus1 -> 1,
-      innerBus1 -> 2,
+    runInOrder(
+      () => outerBus.emit(1),
+      () => innerBus1.emit(1),
+      () => innerBus1.emit(2),
       // --
-      outerBus -> 2,
-      innerBus2 -> 1,
-      innerBus2 -> 2,
+      () => outerBus.emit(2),
+      () => innerBus2.emit(1),
+      () => innerBus2.emit(2),
       // --
-      outerBus -> 3,
-      innerBus3 -> 1,
-      innerBus3 -> 2,
+      () => outerBus.emit(3),
+      () => innerBus3.emit(1),
+      () => innerBus3.emit(2),
     ).flatMap { _ =>
       // Wait a bit to make sure that no unexpected events arrive late
       delay(20) {
@@ -306,18 +289,18 @@ class EventStreamFlattenSpec extends AsyncUnitSpec with Matchers {
     val effects = mutable.Buffer[Effect[?]]()
     val subscription0 = flatStream.foreach(newValue => effects += Effect("obs0", newValue))
 
-    emitInOrder(
-      outerBus -> 1,
-      innerBus1 -> 1,
-      innerBus1 -> 2,
+    runInOrder(
+      () => outerBus.emit(1),
+      () => innerBus1.emit(1),
+      () => innerBus1.emit(2),
       // --
-      outerBus -> 2,
-      innerBus2 -> 1,
-      innerBus2 -> 2,
+      () => outerBus.emit(2),
+      () => innerBus2.emit(1),
+      () => innerBus2.emit(2),
       // --
-      outerBus -> 3,
-      innerBus3 -> 1,
-      innerBus3 -> 2,
+      () => outerBus.emit(3),
+      () => innerBus3.emit(1),
+      () => innerBus3.emit(2),
     ).flatMap { _ =>
       // Wait a bit to make sure that no unexpected events arrive late
       delay(20) {

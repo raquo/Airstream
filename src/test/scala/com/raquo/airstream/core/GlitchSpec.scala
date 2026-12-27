@@ -361,7 +361,7 @@ class GlitchSpec extends UnitSpec with FailOnUnhandledErrors {
 
     bus.writer.onNext(1)
 
-    log.now() shouldBe List(1, 100) // Fails, is actually List(100)
+    log.now() shouldBe List(1, 100)
 
     // --
 

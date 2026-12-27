@@ -83,13 +83,16 @@ class DelayStreamSpec extends AsyncUnitSpec with BeforeAndAfter {
     // The event must not be evaluated eagerly, only after the stream is started and the delay elapses.
     numEvaluations shouldBe 0
 
-    val sub = stream.addObserver(obs1)
-
-    delay {
+    // Set this timer before the stream sets its own, so that it always fires first
+    val notEvaluatedYet = delay {
       // Still nothing right after starting, the delay hasn't elapsed yet.
       numEvaluations shouldBe 0
       effects shouldBe mutable.Buffer()
-    }.flatMap[Unit] { _ =>
+    }
+
+    val sub = stream.addObserver(obs1)
+
+    notEvaluatedYet.flatMap[Unit] { _ =>
       delay(40) {
         numEvaluations shouldBe 1
         effects shouldBe mutable.Buffer(Effect("obs1", 1))
