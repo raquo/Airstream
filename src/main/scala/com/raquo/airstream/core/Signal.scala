@@ -321,8 +321,16 @@ with DynamicImportSignalObjectOps // Provides `dynamicImport` method (Scala 3 on
     * incremented every time it is started again after being stopped.
     *
     * `getIsStarted` is a function that you can call any time, including
-    * after some delay, to check if the signal is still started, e.g. if
-    * you don't want to update the signal's value if the signal is stopped.
+    * after some delay, to check if the signal is still started. It's already
+    * `true` when `start` is called, and it's `false` when `stop` is called.
+    * If your custom code that runs on `start` causes the last observer to be
+    * removed, this remains `true` until `start` is done. Then, the signal is
+    * stopped right away.
+    *
+    * The signal could also have been stopped and started again since then. To
+    * check that a delayed callback still belongs to the current start, save
+    * the start index: `val startIndex = getStartIndex()`, and then check
+    * `getIsStarted() && getStartIndex() == startIndex` in the callback.
     *
     * @param stop Note: Should not throw. If it does, the error is reported to
     *             [[AirstreamError.sendUnhandledError]], and the signal is still

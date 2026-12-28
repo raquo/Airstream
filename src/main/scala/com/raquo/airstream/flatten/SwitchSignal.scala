@@ -27,7 +27,7 @@ class SwitchSignal[A](
   }
 
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
+    parent.addInternalObserver(this, shouldStart = false)
 
     // If this SwitchSignal is starting, we just want to update its new current value,
     // we don't want to emit anything in a new transaction (if we did that instead, any
@@ -44,19 +44,17 @@ class SwitchSignal[A](
     if (!maybeCurrentSignalTry.contains(nextSignalTry)) {
       // println(" - new signal")
       setPendingSignal(nextSignalTry)
-      // `onStart` will add our observer to the next signal. Don't do it here, because we
-      // might not start after all, and then `onStop` would not remove it.
     }
 
-    nextSignalTry.foreach(Protected.maybeWillStart)
+    nextSignalTry.foreach(addObserverBeforeStart)
     if (currentSignalHasUnseenValue) {
       setCurrentValue(pullInnerValue(nextSignalTry))
     }
   }
 
   override protected def onStart(): Unit = {
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
-    addObserverToCurrentSignal()
+    Protected.maybeStart(parent)
+    startCurrentSignal()
     super.onStart()
   }
 

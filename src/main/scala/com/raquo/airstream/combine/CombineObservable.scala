@@ -1,6 +1,5 @@
 package com.raquo.airstream.combine
 
-import com.raquo.airstream.common.InternalParentObserver
 import com.raquo.airstream.core.{SyncObservable, Transaction, WritableObservable}
 import com.raquo.airstream.core.AirstreamError.CombinedError
 import com.raquo.ew.JsArray
@@ -14,9 +13,6 @@ trait CombineObservable[A] extends SyncObservable[A] { this: WritableObservable[
     * It will throw if the required parent values are missing.
     */
   protected def combinedValue: Try[A]
-
-  /** Parent observers are not immediately active. onStart/onStop regulates that. */
-  protected val parentObservers: JsArray[InternalParentObserver[?]]
 
   // @TODO[Elegance] Not a fan of how inputsReady couples this to its subclasses
   /** Check whether inputs (parent observables' values) are all available to be combined. */
@@ -35,7 +31,7 @@ trait CombineObservable[A] extends SyncObservable[A] { this: WritableObservable[
     // If we were stopped since we became pending, some of our parents may have stopped
     // too, before they got to update. Don't combine their values then, they might not
     // belong together. Signals will catch up with their parents when they're restarted.
-    if (isStarted) {
+    if (hasObservers) {
       // Keep this defensive readiness check; readiness is inexpensive to test.
       if (inputsReady) {
         fireTry(combinedValue, transaction)
@@ -45,17 +41,6 @@ trait CombineObservable[A] extends SyncObservable[A] { this: WritableObservable[
       }
     }
   }
-
-  override protected def onStart(): Unit = {
-    parentObservers.forEach(_.addToParent(shouldCallMaybeWillStart = false))
-    super.onStart()
-  }
-
-  override protected def onStop(): Unit = {
-    parentObservers.forEach(_.removeFromParent())
-    super.onStop()
-  }
-
 }
 
 object CombineObservable {

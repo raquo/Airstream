@@ -33,7 +33,7 @@ with InternalTryObserver[I] {
 
   override protected def onWillStart(): Unit = {
     // dom.console.log(s"${this} > onWillStart (SWSP)")
-    Protected.maybeWillStart(parent)
+    parent.addInternalObserver(this, shouldStart = false)
     pullFromParent(parent.tryNow())
     // We're only starting, so we don't have observers that need this update.
     // Our first observer will get our current value when it's added, not from an event,
@@ -111,7 +111,7 @@ with InternalTryObserver[I] {
 
   override protected def onStart(): Unit = {
     // println(s"${this} > onStart")
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
+    Protected.maybeStart(parent)
     super.onStart()
   }
 

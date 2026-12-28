@@ -219,10 +219,9 @@ object Transaction {
       *
       * See notes/onStart-batching-vs-ordering.md for the reasoning behind this.
       *
-      * In Airstream, it's not possible to start an observable without being
-      * inside an onStart.shared block (see e.g. [[WritableObservable.addObserver]]
-      * and [[WritableObservable.addInternalObserver]]), so this is safe to call
-      * from inside an [[Observable.onStart]].
+      * In Airstream, [[Observable.onStart]] always runs inside an onStart.shared
+      * block (see [[WritableObservable.maybeStart]]), so this is safe to call from
+      * there.
       *
       * @param callback - Must not throw!
       */

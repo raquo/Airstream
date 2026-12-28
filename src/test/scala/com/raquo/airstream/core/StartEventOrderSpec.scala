@@ -2,7 +2,7 @@ package com.raquo.airstream.core
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{FailOnUnhandledErrors, TestableOwner}
+import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, TestableOwner}
 import com.raquo.airstream.ownership.Owner
 import com.raquo.airstream.state.Var
 
@@ -60,6 +60,29 @@ class StartEventOrderSpec extends UnitSpec with FailOnUnhandledErrors {
       v.signal.updates.foreach(log += _)(owner)
       v.set("loading")
       EventStream.fromValue("loaded").foreach(v.set)(owner)
+    }
+  }
+
+  // E.g. AjaxStream with an invalid URL. If we emitted errors with
+  // `Transaction.onStart.add`, the ones that are thrown would be sent first, and `v`
+  // would be stuck at "loading".
+  for (isThrown <- List(true, false)) {
+    it(s"error emitted on start is sent after an earlier Var update (isThrown = $isThrown)") {
+      expectSameOrder("loading", "failed: start error") { (log, owner) =>
+        val v = Var("initial")
+        val failing = EventStream.fromCustomSource[String](
+          start = (_, fireError, _, _) => {
+            val error = ExpectedError("start error")
+            if (isThrown) throw error else fireError(error)
+          },
+          stop = _ => ()
+        )
+        v.signal.updates.foreach(log += _)(owner)
+        v.set("loading")
+        failing
+          .recover { case err => Some(s"failed: ${err.getMessage}") }
+          .foreach(v.set)(owner)
+      }
     }
   }
 

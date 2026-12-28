@@ -9,7 +9,7 @@ import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.{LazyStrictSignal, StrictSignal, Val, Var}
 
 import scala.collection.mutable
-import scala.util.{Failure, Success, Try}
+import scala.util.{Success, Try}
 
 /** Observables that depend on a signal remember which of its updates they've used, by its
   * `lastUpdateId`. The saved ID must always belong to the value that they've used,
@@ -384,11 +384,7 @@ class LastUpdateIdSpec extends UnitSpec with FailOnUnhandledErrors {
         parent.set(inner)
       }
 
-      // Ideally, `addObserver` would not throw. But starting a custom signal evaluates its
-      // initial value again.
-      withClue("[known limitation] ") {
-        assert(Try(start("obs2", switched)) == Failure(ExpectedError("initial")))
-      }
+      start("obs2", switched)
       assert(log.flush() == "obs2: ERR initial")
     }
   }

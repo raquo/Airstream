@@ -20,7 +20,7 @@ with DebuggerObservable[A] {
 
   override protected def valueFromParent(parentValue: Try[A]): Try[A] = {
     // If this signal is running, we report this update with `onFire` instead
-    if (!isStarted) {
+    if (!hasObservers) {
       try {
         debugger.onEvalFromParent(parentValue)
       } catch {

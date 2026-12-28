@@ -42,7 +42,7 @@ class StreamFromSignal[A](
       Transaction.onStart.add { trx =>
         // This is the check that matters. By now, we could have been stopped, or have
         // already emitted the update, e.g. if we were restarted.
-        if (isStarted && hasMissedUpdate) {
+        if (hasObservers && hasMissedUpdate) {
           fireTry(parent.tryNow(), trx)
         }
       }
@@ -55,7 +55,7 @@ class StreamFromSignal[A](
     // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
     // another observer of the same event. Don't mark the update as seen then, so that
     // we emit it when we're started again.
-    if (isStarted) {
+    if (hasObservers) {
       fireTry(nextValue, transaction)
     }
   }

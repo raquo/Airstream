@@ -356,9 +356,8 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     }
 
     // The parent's observer starts `child`, and when that emits its first value, `obs1`
-    // is removed. So, `switched` is stopped and started again before it switches, and its
-    // `onWillStart` is not called in between, because `child` already did that earlier.
-    it(s"$name: stopped and restarted by its own child before switching, only observes the new signal once") {
+    // is removed. `switched` keeps running, because `child` is already observing it.
+    it(s"$name: observer is replaced by its own child before switching, only observes the new signal once") {
       val f = new ThreeSignalsFixture
       import f._
       val parent = Var(signalA)
@@ -393,8 +392,9 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
 
   // -- Stopped while switching
 
-  // We only start observing `b` after emitting its value, so if that stops us, we don't
-  // start `b` at all.
+  // `b` is started after we emit its value. If that stops us, `b` would ideally not
+  // start. But we've already added our observer to it by then, and starting and stopping
+  // it is the simplest way to clean up, see the same case in `AddingObserverSpec`.
   for (isStream <- List(false, true)) {
     val name = if (isStream) "stream.flattenSwitch with signals" else "signal.flattenSwitch"
 
@@ -422,7 +422,7 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     for (isRestarted <- List(false, true)) {
       val action = if (isRestarted) "stopped, restarted, and stopped again" else "stopped"
 
-      it(s"$name: $action by its own observer while switching, does not start the new signal") {
+      it(s"$name: $action by its own observer while switching, new signal starts and stops") {
         val f = new StoppedWhileSwitchingFixture(f => {
           if (isRestarted) {
             f.start("obs2", f.switched)
@@ -432,27 +432,27 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
         import f._
         assert(log.flush() == "obs1: 1, a-start-1")
 
-        // Ideally, `obs2` would not get 2 after it's killed, or twice. But it was added and
-        // removed while `switched` was emitting 2.
+        // Also, `obs2` would ideally not get 2 after it's killed, or twice. But it was
+        // added and removed while `switched` was emitting 2.
         parent.set(signalB)
-        withClue(if (isRestarted) "[known limitation] " else "") {
+        withClue("[known limitation] ") {
           assert(log.flush() == (
-            if (!isRestarted) "obs1: 2, kill obs1, a-stop-1"
-            else if (isStream) "obs1: 2, kill obs1, kill, obs2: 2, a-stop-1"
-            else "obs1: 2, kill obs1, obs2: 2, kill, obs2: 2, a-stop-1"
+            if (!isRestarted) "obs1: 2, kill obs1, b-start-1, b-stop-1, a-stop-1"
+            else if (isStream) "obs1: 2, kill obs1, kill, obs2: 2, b-start-1, b-stop-1, a-stop-1"
+            else "obs1: 2, kill obs1, obs2: 2, kill, obs2: 2, b-start-1, b-stop-1, a-stop-1"
           ))
         }
         assert(!b.isRunning)
 
         // The stream has already emitted 2
         start("obs3", switched)
-        assert(log.flush() == (if (isStream) "b-start-1" else "obs3: 2, b-start-1"))
+        assert(log.flush() == (if (isStream) "b-start-2" else "obs3: 2, b-start-2"))
 
         b.emit(20)
         assert(log.flush() == "obs3: 22")
 
         kill()
-        assert(log.flush() == "kill, b-stop-1")
+        assert(log.flush() == "kill, b-stop-2")
       }
     }
 
@@ -487,7 +487,9 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.flush() == "obs1: 1, a-start-1")
 
       parent.set(signalB)
-      assert(log.flush() == "obs1: 2, kill obs1, a-stop-1")
+      withClue("[known limitation] ") {
+        assert(log.flush() == "obs1: 2, kill obs1, b-start-1, b-stop-1, a-stop-1")
+      }
 
       parent.set(signalC)
       assert(log.flush() == "-")
@@ -495,7 +497,7 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       // The stream only gets the parent's missed update after it's restarted, so it starts
       // with `b`, as usual.
       start("obs2", switched)
-      assert(log.flush() == (if (isStream) "b-start-1, obs2: 3, c-start-1, b-stop-1" else "obs2: 3, c-start-1"))
+      assert(log.flush() == (if (isStream) "b-start-2, obs2: 3, c-start-1, b-stop-2" else "obs2: 3, c-start-1"))
 
       b.emit(20)
       assert(log.flush() == "-")
@@ -507,11 +509,7 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(!b.isRunning)
     }
 
-    // Ideally, `b` would stop. But after emitting its value, we can't tell that we were
-    // stopped and restarted, so we add our observer again, and later only remove one of
-    // them. It's not worth tracking that, because it can only happen if the parent's
-    // `stop` callback restarts us right then.
-    it(s"[known limitation] $name: stopped by its own observer while switching, restarted by the parent's `stop` callback, never stops the new signal") {
+    it(s"$name: stopped by its own observer while switching, restarted by the parent's `stop` callback") {
       val f = new ThreeSignalsFixture
       import f._
       var setParent: Signal[Int] => Unit = _ => ()
@@ -542,8 +540,7 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(log.flush() == "obs2: 22")
 
       kill()
-      assert(log.flush() == "kill") // Should also log that `b` stops
-      assert(b.isRunning) // Should be `false`
+      assert(log.flush() == "kill, b-stop-1")
     }
 
     // The parent's event comes while `switched` is still emitting the value of `b`
@@ -1192,6 +1189,67 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
 
       other.set(102)
       assert(log.flush() == "obs2: 102")
+    }
+  }
+
+  // -- Inner signals with streams that emit when they're started
+
+  // These streams schedule their events with `Transaction.onStart`, and that only works
+  // inside `Transaction.onStart.shared`.
+  for ((name, isStream) <- List(
+    ("signal.flatMapSwitch(signal)", false),
+    ("stream.flatMapSwitch(signal)", true)
+  )) {
+
+    def startSwitched(f: Fixture, parent: Var[Int])(project: Int => Signal[Int]): Unit = {
+      val switched = {
+        if (isStream) parent.signal.updates.flatMapSwitch(project) else parent.signal.flatMapSwitch(project)
+      }
+      f.start("obs", switched)
+    }
+
+    it(s"$name: switches to a signal made from `toStream`, gets its on-start event") {
+      val f = new Fixture
+      import f._
+      val parent = Var(0)
+      val source = Var(10)
+      val inner = source.signal.toStream.startWith(-1)
+      startSwitched(f, parent)(v => if (v == 0) Val(0) else inner)
+      assert(log.flush() == (if (isStream) "-" else "obs: 0"))
+
+      parent.set(1)
+      assert(log.flush() == "obs: -1, obs: 10")
+
+      source.set(20)
+      assert(log.flush() == "obs: 20")
+    }
+
+    it(s"$name: switches back to a signal made from `updates`, gets the update that it missed") {
+      val f = new Fixture
+      import f._
+      val parent = Var(0)
+      val source = Var(10)
+      val inner = source.signal.updates.startWith(-1)
+      startSwitched(f, parent)(v => if (v % 2 == 0) Val(0) else inner)
+      assert(log.flush() == (if (isStream) "-" else "obs: 0"))
+
+      parent.set(1)
+      assert(log.flush() == "obs: -1")
+
+      source.set(20)
+      assert(log.flush() == "obs: 20")
+
+      parent.set(2)
+      assert(log.flush() == "obs: 0")
+
+      source.set(30)
+      assert(log.flush() == "-")
+
+      parent.set(3)
+      assert(log.flush() == "obs: 20, obs: 30")
+
+      source.set(40)
+      assert(log.flush() == "obs: 40")
     }
   }
 }

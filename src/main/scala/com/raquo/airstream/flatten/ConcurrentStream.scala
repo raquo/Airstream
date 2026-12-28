@@ -27,30 +27,25 @@ class ConcurrentStream[A](
   override protected val topoRank: Int = 1
 
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
-    accumulatedStreams.forEach(Protected.maybeWillStart(_))
+    parent.addInternalObserver(this, shouldStart = false)
     parent match {
       case signal: Signal[EventStream[A @unchecked] @unchecked] =>
         signal.tryNow() match {
           case Success(stream) =>
-            // We add internal observer later, in `onStart`. onWillStart should not start any observables.
-            // #TODO[Doc] Document this pattern ^^^.
             maybeAddStream(stream, addInternalObserver = false)
-            // This stream was just added to `accumulatedStreams`, after the `forEach` above already
-            // ran willStart on the rest, so we must run its willStart phase here too. Otherwise, since
-            // `onStart` adds the internal observer with `shouldCallMaybeWillStart = false`, this stream
-            // would never be willStarted, and a stream that emits on start (e.g. `EventStream.fromValue`)
-            // would silently fail to emit its initial event.
-            Protected.maybeWillStart(stream)
           case _ => ()
         }
       case _ => ()
     }
+    // Do this last, to include the stream that we've just added
+    accumulatedStreams.forEach(
+      _.addInternalObserver(internalEventObserver, shouldStart = false)
+    )
   }
 
   override protected def onStart(): Unit = {
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
-    accumulatedStreams.forEach(_.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false))
+    Protected.maybeStart(parent)
+    accumulatedStreams.forEach(Protected.maybeStart(_))
     parent match {
       case signal: Signal[EventStream[A @unchecked] @unchecked] =>
         signal.tryNow() match {
@@ -74,7 +69,7 @@ class ConcurrentStream[A](
     // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
     // another observer of the same event, or while stopping the inner streams. If we
     // started `nextStream` then, nothing would ever stop it.
-    if (isStarted) {
+    if (hasObservers) {
       maybeAddStream(nextStream, addInternalObserver = true)
     }
   }
@@ -87,7 +82,7 @@ class ConcurrentStream[A](
     if (accumulatedStreams.indexOf(stream) == -1) {
       accumulatedStreams.push(stream)
       if (addInternalObserver) {
-        stream.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = true)
+        stream.addInternalObserver(internalEventObserver, shouldStart = true)
       }
     }
   }

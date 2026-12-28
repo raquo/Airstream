@@ -15,7 +15,7 @@ class CustomStreamSource[A](
     value => Transaction(fireValue(value, _)),
     err => Transaction(fireError(err, _)),
     () => startIndex,
-    () => isStarted
+    () => !isStopped
   )
 }
 

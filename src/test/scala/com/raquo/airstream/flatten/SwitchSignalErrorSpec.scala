@@ -2,7 +2,7 @@ package com.raquo.airstream.flatten
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.AirstreamError.TransactionDepthExceeded
-import com.raquo.airstream.core.{AirstreamError, Observable, Signal, Transaction, WritableSignal}
+import com.raquo.airstream.core.{AirstreamError, Observable, Observer, Signal, Transaction, WritableSignal}
 import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedSignal, TestableOwner}
 import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.{Val, Var}
@@ -203,12 +203,7 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
         page.set("bad")
         throwIn match {
           case "initial" =>
-            // Ideally, this would only evaluate the initial value once. But starting a custom
-            // signal evaluates it again. The second error goes to unhandled.
-            withClue("[known limitation] ") {
-              assert(log.flush() == "bad-initial, obs1: ERR initial error, bad-start, bad-initial")
-              assertUnhandledErrors("initial error")
-            }
+            assert(log.flush() == "bad-initial, obs1: ERR initial error, bad-start")
           case "start" =>
             assert(log.flush() == "bad-initial, obs1: -1, bad-start, obs1: ERR start error")
           case _ =>
@@ -239,6 +234,7 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     it(s"$name: inner signal throws in `onWillStart`, then switches and restarts as usual") {
       val f = new Fixture
       import f._
+      val home = new LoggedSignal("home", log)
       val other = new LoggedSignal("other", log)
       val bad: Signal[Int] = new WritableSignal[Int] {
         override protected val topoRank: Int = 1
@@ -249,17 +245,17 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
       val switched = makeSwitched(page.signal) {
         case "bad" => bad
         case "other" => other.observable
-        case _ => Val(100)
+        case _ => home.observable
       }
       start("obs1", switched)
-      assert(log.flush() == "obs1: 100")
+      assert(log.flush() == "obs1: 0, home-start-1")
 
-      // Ideally, `obs1` would get this error, like it does if `start` throws. Instead, it's
-      // unhandled, and we stay at the previous signal's value. That signal also never
-      // stops, same as in the `Transaction.maxDepth` test below.
+      // Ideally, `obs1` would get this error, like it does if `start` throws. Instead,
+      // it's unhandled, and we stay at the previous signal's value, even though it has
+      // stopped.
       page.set("bad")
       withClue("[known limitation] ") {
-        assert(log.flush() == "-")
+        assert(log.flush() == "home-stop-1")
         assertUnhandledErrors("onWillStart error")
       }
 
@@ -274,6 +270,41 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
 
       start("obs2", switched)
       assert(log.flush() == (if (isStream) "other-start-2" else "obs2: 1, other-start-2"))
+    }
+
+    // Observers made with `Observer.apply` and similar don't throw, they report the error
+    it(s"$name: custom observer throws on the new signal's first value, but the new signal still starts, and the previous one stops") {
+      val f = new Fixture
+      import f._
+      val a = new LoggedSignal("a", log)
+      val b = new LoggedSignal("b", log)
+      val isB = Var(false)
+      val switched = makeSwitched(isB.signal)(if (_) b.observable else a.observable)
+      var shouldThrow = false
+      val observer = new Observer[Int] {
+        override def onNext(nextValue: Int): Unit = onTry(Success(nextValue))
+
+        override def onError(err: Throwable): Unit = throw err
+
+        override def onTry(nextValue: Try[Int]): Unit = {
+          log += s"obs: ${Log.show(nextValue)}"
+          if (shouldThrow) throw ExpectedError("observer error")
+        }
+      }
+      val sub = switched.addObserver(observer)
+      assert(log.flush() == "obs: 0, a-start-1")
+
+      shouldThrow = true
+      isB.set(true)
+      assert(log.flush() == "obs: 0, b-start-1, a-stop-1")
+      assertUnhandledErrors(if (isStream) "ObserverError: ExpectedError: observer error" else "observer error")
+
+      shouldThrow = false
+      b.emit(1)
+      assert(log.flush() == "obs: 1")
+
+      sub.kill()
+      assert(log.flush() == "b-stop-1")
     }
 
     // Airstream drops transactions that are nested too deep, to break infinite loops. The

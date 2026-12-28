@@ -37,8 +37,6 @@ class SwitchStream[I, O](
 
   private var maybeCurrentEventStreamTry: js.UndefOr[Try[EventStream[O]]] = js.undefined
 
-  private var maybeNextEventStreamTry: js.UndefOr[Try[EventStream[O]]] = js.undefined
-
   // @TODO[Elegance] Maybe we should abstract away this kind of internal observer
   private val internalEventObserver: InternalObserver[O] = InternalObserver[O](
     onNext = (nextEvent, _) => {
@@ -53,46 +51,38 @@ class SwitchStream[I, O](
   override protected def onNext(nextValue: I, transaction: Transaction): Unit = {
     // `parent` can still emit to us after we've stopped, e.g. if we were stopped
     // by another observer of the same event, or while stopping the inner stream.
-    if (isStarted) {
-      switchToNextStream(nextStream = makeStream(nextValue), isStarting = false)
+    if (hasObservers) {
+      switchToNextStream(makeStream(nextValue))
     }
   }
 
   override protected def onError(nextError: Throwable, transaction: Transaction): Unit = {
-    if (isStarted) { // See the comment in `onNext`
-      switchToNextError(nextError, Some(transaction))
+    if (hasObservers) { // See the comment in `onNext`
+      switchToNextError(nextError, transaction)
     }
   }
 
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
+    parent.addInternalObserver(this, shouldStart = false)
     if (parentIsSignal) {
       val parentSignal = parent.asInstanceOf[Signal[I @unchecked]]
-      val newStreamTry = parentSignal.tryNow().map(makeStream)
-      newStreamTry.foreach(Protected.maybeWillStart)
-      maybeNextEventStreamTry = newStreamTry
-    } else {
-      maybeCurrentEventStreamTry.foreach(_.foreach(Protected.maybeWillStart))
+      maybeCurrentEventStreamTry = parentSignal.tryNow().map(makeStream)
     }
+    maybeCurrentEventStreamTry.foreach(_.foreach(
+      _.addInternalObserver(internalEventObserver, shouldStart = false)
+    ))
   }
 
   override protected def onStart(): Unit = {
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
-
-    if (parentIsSignal) {
-      maybeNextEventStreamTry.foreach {
-        case Success(nextStream) =>
-          switchToNextStream(nextStream, isStarting = true)
-        case Failure(nextError) =>
-          switchToNextError(nextError, transaction = None)
-      }
-      maybeNextEventStreamTry = js.undefined
-    } else {
-      maybeCurrentEventStreamTry.foreach(_.foreach { currentStream =>
-        currentStream.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false)
-      })
+    Protected.maybeStart(parent)
+    maybeCurrentEventStreamTry.foreach {
+      case Success(currentStream) =>
+        Protected.maybeStart(currentStream)
+      case Failure(error) =>
+        if (parentIsSignal) {
+          Transaction(fireError(error, _)) // #Note[onStart,trx,loop]
+        }
     }
-
     super.onStart()
   }
 
@@ -104,7 +94,7 @@ class SwitchStream[I, O](
     parent.removeInternalObserver(observer = this)
   }
 
-  private def switchToNextStream(nextStream: EventStream[O], isStarting: Boolean): Unit = {
+  private def switchToNextStream(nextStream: EventStream[O]): Unit = {
     val isSameStream = maybeCurrentEventStreamTry.exists { currentStream =>
       currentStream.isSuccess && (currentStream.get eq nextStream)
     }
@@ -117,27 +107,26 @@ class SwitchStream[I, O](
         // This is needed because if next and previous streams share a common ancestor observable,
         // we don't want that common ancestor observable to be briefly stopped during the switching.
         // (This mechanism was motivated by a similar change in SwitchSignal).
-        prevStream.addInternalObserver(InternalObserver.empty, shouldCallMaybeWillStart = false)
+        prevStream.addInternalObserver(InternalObserver.empty, shouldStart = true)
       })
       removeInternalObserverFromCurrentEventStream()
       maybeCurrentEventStreamTry = Success(nextStream)
-    }
-
-    if (!isSameStream || isStarting) {
-      nextStream.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = !isStarting)
-      if (!isSameStream) {
+      try {
+        nextStream.addInternalObserver(internalEventObserver, shouldStart = true)
+      } finally {
+        // Remove temporary observer that we added above, even if `nextStream` throws
+        // while it's starting, e.g. in a custom source's `shouldStart`.
         maybePrevEventStreamTry.foreach(_.foreach { prevStream =>
-          // Remove temporary observer that we added above
           prevStream.removeInternalObserver(InternalObserver.empty)
         })
       }
     }
   }
 
-  private def switchToNextError(nextError: Throwable, transaction: Option[Transaction]): Unit = {
+  private def switchToNextError(nextError: Throwable, transaction: Transaction): Unit = {
     removeInternalObserverFromCurrentEventStream()
     maybeCurrentEventStreamTry = Failure(nextError)
-    transaction.fold[Unit](Transaction(fireError(nextError, _)))(fireError(nextError, _)) // #Note[onStart,trx,loop]
+    fireError(nextError, transaction)
   }
 
   private def removeInternalObserverFromCurrentEventStream(): Unit = {

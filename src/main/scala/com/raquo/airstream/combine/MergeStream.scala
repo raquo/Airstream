@@ -36,9 +36,9 @@ class MergeStream[A](
   private val pendingParentValues: JsPriorityQueue[ObservationExt[A, Int]] =
     new JsPriorityQueue(_.extra) // see makeInternalObserver below for `extra` value.
 
-  private val parentObservers: JsArray[InternalParentObserver[A]] = JsArray()
-
-  parents.forEach(parent => parentObservers.push(makeInternalObserver(parent)))
+  override protected val parentObservers: JsArray[InternalParentObserver[?]] = {
+    parents.map(makeInternalObserver(_))
+  }
 
   /** If this stream has already fired in a given transaction,
     * the next firing will happen in a new transaction.
@@ -72,15 +72,9 @@ class MergeStream[A](
     }
   }
 
-  override protected def onStart(): Unit = {
-    parentObservers.forEach(_.addToParent(shouldCallMaybeWillStart = false))
-    super.onStart()
-  }
-
   override protected def onStop(): Unit = {
-    parentObservers.forEach(_.removeFromParent())
-    lastFiredInTrx = js.undefined
     super.onStop()
+    lastFiredInTrx = js.undefined
   }
 
   private def makeInternalObserver(parent: Observable[A]): InternalParentObserver[A] = {

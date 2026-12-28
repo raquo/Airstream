@@ -70,4 +70,11 @@ object Protected {
   @inline def maybeWillStart[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Unit = {
     BaseObservable.maybeWillStart(observable)
   }
+
+  /** Call this on your parents in `onStart`, if you've added your observer to them in
+    * `onWillStart`. See [[BaseObservable.addInternalObserver]].
+    */
+  @inline def maybeStart[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Unit = {
+    BaseObservable.maybeStart(observable)
+  }
 }

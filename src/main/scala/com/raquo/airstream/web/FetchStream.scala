@@ -193,7 +193,7 @@ class FetchStream private[web] (
       maybeAbortStream.foreach { abortStream =>
         abortStream.addInternalObserver(
           observer = maybeAbortStreamObserver.get, // #Safe: maybeAbortStream.nonEmpty guarantees maybeAbortStreamObserver.nonEmpty
-          shouldCallMaybeWillStart = true
+          shouldStart = true
         )
       }
       val responsePromise = dom.Fetch.fetch(url, requestInit)

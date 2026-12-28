@@ -21,7 +21,7 @@ private[state] class VarSignal[A] private[state] (
 
   setCurrentValue(initial)
 
-  /** Note: we do not check if isStarted() here, this is how we ensure that this
+  /** Note: we do not check if hasObservers() here, this is how we ensure that this
     * signal's current value stays up to date. If this signal is stopped, this
     * value will not be propagated anywhere further though.
     */

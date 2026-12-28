@@ -36,7 +36,7 @@ class DerivedVar[A, B](
   override private[state] def getCurrentValue: Try[B] = signal.tryNow()
 
   override private[state] def setCurrentValue(value: Try[B], transaction: Transaction): Unit = {
-    if (_varSignal.isStarted) {
+    if (_varSignal.hasObservers) {
       parent.tryNow() match {
         case Success(parentValue) =>
           // This can update the parent without causing an infinite loop because

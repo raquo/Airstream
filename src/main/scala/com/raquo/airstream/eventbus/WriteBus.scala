@@ -48,16 +48,16 @@ class WriteBus[A](
   }
 
   override def onNext(nextValue: A): Unit = {
-    if ((FeatureFlags.V18_EVENTBUS_ISSTARTED_FIX_155: @nowarn("msg=deprecated")) || stream.isStarted) {
-      // #Note: See https://github.com/raquo/Airstream/issues/155 about isStarted check
+    if ((FeatureFlags.V18_EVENTBUS_ISSTARTED_FIX_155: @nowarn("msg=deprecated")) || stream.hasObservers) {
+      // #Note: See https://github.com/raquo/Airstream/issues/155 about hasObservers check
       // @TODO[Integrity] We rely on the knowledge that EventBusStream discards the transaction it's given. Laaaame
       InternalObserver.onNext(stream, nextValue, transaction = null)
     }
   }
 
   override def onError(nextError: Throwable): Unit = {
-    if ((FeatureFlags.V18_EVENTBUS_ISSTARTED_FIX_155: @nowarn("msg=deprecated")) || stream.isStarted) {
-      // #Note: See https://github.com/raquo/Airstream/issues/155 about isStarted check
+    if ((FeatureFlags.V18_EVENTBUS_ISSTARTED_FIX_155: @nowarn("msg=deprecated")) || stream.hasObservers) {
+      // #Note: See https://github.com/raquo/Airstream/issues/155 about hasObservers check
       // @TODO[Integrity] We rely on the knowledge that EventBusStream discards the transaction it's given. Laaaame
       InternalObserver.onError(stream, nextError, transaction = null)
     }
@@ -68,13 +68,13 @@ class WriteBus[A](
   }
 
   private[eventbus] def onNextWithSharedTransaction(nextValue: A, sharedTransaction: Transaction): Unit = {
-    if (stream.isStarted) {
+    if (stream.hasObservers) {
       stream.onNextWithSharedTransaction(nextValue, sharedTransaction)
     }
   }
 
   private[eventbus] def onErrorWithSharedTransaction(nextError: Throwable, sharedTransaction: Transaction): Unit = {
-    if (stream.isStarted) {
+    if (stream.hasObservers) {
       stream.onErrorWithSharedTransaction(nextError, sharedTransaction)
     }
   }

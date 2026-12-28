@@ -39,7 +39,7 @@ class PeriodicStream[A](
     clearTimeout()
     lastTickId += 1
     currentValue = value
-    if (tickNext && isStarted) {
+    if (tickNext && hasObservers) {
       tick()
     }
   }
@@ -55,7 +55,7 @@ class PeriodicStream[A](
     Transaction { trx => // #Note[onStart,trx,async]
       // Before this runs, we could have been stopped, reset or restarted. `clearTimeout`
       // can't cancel this transaction, so we need to check that here.
-      if (isStarted && tickId == lastTickId) {
+      if (hasObservers && tickId == lastTickId) {
         fireValue(currentValue, trx)
         // Our observers could have called `resetTo`
         if (tickId == lastTickId) {
@@ -74,7 +74,7 @@ class PeriodicStream[A](
       case Success(Some((nextValue, nextIntervalMs))) =>
         currentValue = nextValue
         // If our observers have stopped us, only remember the next value
-        if (isStarted) {
+        if (hasObservers) {
           maybeTimeoutHandle = js.timers.setTimeout(nextIntervalMs.toDouble) {
             tick()
           }

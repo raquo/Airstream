@@ -24,7 +24,7 @@ with InternalTryObserver[I] {
     *  - [[SignalFromStream]] because it has cacheInitialValue logic
     */
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
+    parent.addInternalObserver(this, shouldStart = false)
   }
 
   /** Our next value when the parent emits an event, or `undefined` to ignore the event. */
@@ -37,7 +37,7 @@ with InternalTryObserver[I] {
 
   override protected def onStart(): Unit = {
     // println(s"${this} > onStart")
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
+    Protected.maybeStart(parent)
     super.onStart()
   }
 

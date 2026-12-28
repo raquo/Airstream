@@ -20,7 +20,7 @@ class CustomSignalSource[A](
     value => Transaction(fireTry(value, _)),
     () => tryNow(),
     () => startIndex,
-    () => isStarted
+    () => !isStopped
   )
 
   override protected def initialValueFromParent(): Try[A] = getInitialValue

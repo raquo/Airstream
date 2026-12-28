@@ -51,46 +51,86 @@ trait WritableObservable[A] extends Observable[A] {
   /** Note: This is enforced to be a Set outside of the type system #performance */
   protected val internalObservers: ObserverList[InternalObserver[A]] = new ObserverList(JsArray())
 
-  /** We need [[Stage.Ready]] to prevent onWillStart from running twice in weird cases
-    * (we have a test for that).
+  override protected def numObservers: Int = externalObservers.length + internalObservers.length
+
+  /** Starting takes two steps, `onWillStart` and `onStart`, and both can run user code
+    * that adds or removes our observers. So, the number of observers doesn't tell us
+    * which step we're at.
     *
-    * We can't rely on the number of observers to know if we've started, because user code
-    * can add and remove observers before we start, see [[maybeStart]].
+    * Whoever began a step also finishes it. Nested calls don't run it again, and don't
+    * stop us in the middle of it.
     */
   private var stage: Stage = Stage.Stopped
 
+  /** False from the beginning of `onWillStart` until the beginning of `onStop`.
+    *
+    * This is about our lifecycle. [[hasObservers]] is about who needs us, and while we're
+    * starting, they can say different things.
+    */
+  protected def isStopped: Boolean = stage == Stage.Stopped
+
+  private var _startIndex: Int = 0
+
+  /** How many times we were started, including failed starts. `0` if never started. This
+    * increases right before every `onWillStart`, and doesn't change when we stop.
+    *
+    * Use this if your observable does something with a delay, e.g. in a timer or in a new
+    * transaction. By then, it could have been stopped, and maybe even started again. To
+    * check that it's still the same run, save `startIndex` in `onStart`, and then check
+    * `!isStopped && startIndex == savedStartIndex`.
+    */
+  protected def startIndex: Int = _startIndex
+
   override def addObserver(observer: Observer[A])(implicit owner: Owner): Subscription = {
     // dom.console.log(s"// ${this} addObserver ${observer}")
-    Transaction.onStart.shared({
-      maybeWillStart()
-      val subscription = addExternalObserver(observer, owner)
-      onAddedExternalObserver(observer)
-      maybeStart()
-      subscription
-    }, when = !isStarted)
-  }
-
-  /** Subscribe an external observer to this observable */
-  override protected def addExternalObserver(observer: Observer[A], owner: Owner): Subscription = {
-    val subscription = new Subscription(owner, () => removeExternalObserver(observer))
-    externalObservers.push(observer)
-    // dom.console.log(s"Adding subscription: $subscription")
-    subscription
-  }
-
-  /** Child observable should call this method on its parents when it is started.
-    * This observable calls [[onStart]] if this action has given it its first observer (internal or external).
-    */
-  override protected[airstream] def addInternalObserver(observer: InternalObserver[A], shouldCallMaybeWillStart: Boolean): Unit = {
-    // println(s"$this > aio   shouldCallMaybeWillStart=$shouldCallMaybeWillStart")
-    Transaction.onStart.shared({
-      if (!isStarted && shouldCallMaybeWillStart) {
-        maybeWillStart()
+    // We need `shared` even if we're already running. When the new observer gets the
+    // signal's initial value, it can update a Var. That update must wait until the
+    // observer is done.
+    Transaction.onStart.shared {
+      // Whether we need to remove the observer when the subscription is killed. If
+      // `owner` refuses the subscription, we never add the observer. We must not remove
+      // it then: the same observer could have been added earlier, with another owner.
+      var isAdded = false
+      // Do this before starting anything, because `owner` can refuse the subscription, by
+      // throwing or killing it, e.g. if the owner is already dead.
+      val subscription = new Subscription(
+        owner,
+        cleanup = () => if (isAdded) removeExternalObserver(observer)
+      )
+      if (!subscription.isKilled) {
+        try {
+          maybeWillStart()
+          // Check again, because `onWillStart` can run user code that kills the owner
+          if (!subscription.isKilled) {
+            isAdded = true
+            externalObservers.push(observer)
+            onAddedExternalObserver(observer)
+          }
+        } finally {
+          if (!isAdded && !subscription.isKilled) {
+            // `onWillStart` has thrown. Don't leave an unused subscription in the owner.
+            subscription.kill()
+          }
+          // Even if we haven't added the observer. If we don't have any observers then,
+          // we'll stop right away, and remove our observers from our parents.
+          maybeStart()
+        }
       }
-      // println(s"$this < aio")
+      subscription
+    }
+  }
+
+  override protected[airstream] def addInternalObserver(
+    observer: InternalObserver[A],
+    shouldStart: Boolean
+  ): Unit = {
+    Transaction.onStart.shared {
+      maybeWillStart()
       internalObservers.push(observer)
-      maybeStart()
-    }, when = !isStarted)
+      if (shouldStart) {
+        maybeStart()
+      }
+    }
   }
 
   /** Child observable should call parent.removeInternalObserver(childInternalObserver) when it is stopped.
@@ -111,32 +151,61 @@ trait WritableObservable[A] extends Observable[A] {
   }
 
   override protected def maybeWillStart(): Unit = {
-    // println(s"$this > maybeWillStart")
     if (stage == Stage.Stopped) {
-      onWillStart()
-      stage = Stage.Ready
+      stage = Stage.OnWillStart
+      _startIndex += 1
+      try {
+        onWillStart()
+        stage = Stage.OnWillStartDone
+      } catch {
+        case err: Throwable =>
+          // We may have already added our observers to some of our parents. Finish
+          // starting, and then stop, to remove them. Then we can try again the next time.
+          stage = Stage.OnWillStartDone
+          maybeStart()
+          throw err
+      }
     }
   }
 
-  private def maybeStart(): Unit = {
-    // User code can run while an observer is being added, e.g. when this is a signal, and
-    // the observer gets its initial value. User code can add and remove observers, so
-    // the check here is fairly involved:
-    // - `Ready`: start even if the new observer is already gone, (we'll stop right away below).
-    //   Otherwise, we and our parents would skip `onWillStart` next time.
-    // - `Stopped`: we were stopped while adding this observer. Start again if it's still
-    //   here, but note: it's too late for `onWillStart`, e.g. a signal could miss an event.
-    // - `Started`: we're already running, no need to call onStart().
-    if (stage == Stage.Ready || (stage == Stage.Stopped && numAllObservers > 0)) {
+  override protected def maybeStart(): Unit = {
+    // Start even if the observers are already gone. This also starts and then stops our
+    // parents, otherwise they would keep the observers that we added in `onWillStart`.
+    if (stage == Stage.OnWillStartDone) {
+      stage = Stage.OnStart
+      // Some streams need this in `onStart`, e.g. `signal.toStream`. We're usually in a
+      // `shared` block already, but not if `flatMapSwitch` is switching to a new signal.
+      Transaction.onStart.shared {
+        try {
+          onStart()
+        } catch {
+          case err: Throwable => fireStartError(err)
+        }
+      }
       stage = Stage.Started
-      onStart()
+      maybeStop() // In case our observers were removed before we got here
     }
-    // If starting ran user code that removed all observers, we should stop.
-    maybeStop()
+  }
+
+  /** Emit the error that [[onStart]] has thrown. If we threw it, whoever is starting us
+    * would have to handle it, but our observers are the ones that need to know about it.
+    */
+  private def fireStartError(err: Throwable): Unit = {
+    val failedStartIndex = startIndex
+    Transaction { trx =>
+      if (hasObservers && startIndex == failedStartIndex) {
+        fireError(err, trx)
+      } else {
+        // Since the error happened, we have been stopped, or maybe even started again
+        // successfully – in those cases firing the error is not useful, so we report
+        // it to unhandled instead.
+        AirstreamError.sendUnhandledError(err)
+      }
+    }
   }
 
   private def maybeStop(): Unit = {
-    if (stage == Stage.Started && numAllObservers == 0) {
+    if (stage == Stage.Started && numObservers == 0) {
       // We've just removed last observer
       // Reset this before calling `onStop`, because that can run user code that starts this
       // observable again.
@@ -144,22 +213,26 @@ trait WritableObservable[A] extends Observable[A] {
       onStop()
     }
   }
-
-  override protected def numAllObservers: Int = externalObservers.length + internalObservers.length
 }
 
 object WritableObservable {
 
-  private sealed trait Stage
+  sealed private trait Stage
 
   private object Stage {
 
     case object Stopped extends Stage
 
-    /** `onWillStart` is done, but `onStart` hasn't been called yet. */
-    case object Ready extends Stage
+    /** `onWillStart` is running. */
+    case object OnWillStart extends Stage
 
-    /** From `onStart` until `onStop`. */
+    /** `onWillStart` is done, but `onStart` hasn't been called yet. */
+    case object OnWillStartDone extends Stage
+
+    /** `onStart` is running. */
+    case object OnStart extends Stage
+
+    /** From the end of `onStart` until `onStop`. */
     case object Started extends Stage
   }
 }

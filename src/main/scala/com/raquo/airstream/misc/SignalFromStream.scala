@@ -2,6 +2,7 @@ package com.raquo.airstream.misc
 
 import com.raquo.airstream.common.SignalWithStreamParent
 import com.raquo.airstream.core.{EventStream, Protected}
+import com.raquo.airstream.util.tryOrFailure
 
 import scala.scalajs.js
 import scala.util.Try
@@ -16,9 +17,8 @@ class SignalFromStream[A](
 
   override protected val topoRank: Int = Protected.topoRank(parent) + 1
 
-  // #Note: this overrides the default implementation
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
+    super.onWillStart()
     maybeInitialValue.foreach(setCurrentValue)
   }
 
@@ -31,12 +31,12 @@ class SignalFromStream[A](
     // #Note This can be called from inside tryNow(), so make sure to avoid an infinite loop
     if (maybeLastSeenCurrentValue.isEmpty) {
       // Signal has no current value – first time this is called
-      pullInitialValue
+      tryOrFailure(pullInitialValue)
     } else if (!hasEmittedEvents && !cacheInitialValue) {
       // Signal has current value, has not emitted yet, and we're pulling a fresh one
       // Essentially, we keep its value in sync with the `pullInitialValue` expression
       // on every restart. #TODO[API] Not sure if this is a good default, to be honest.
-      pullInitialValue
+      tryOrFailure(pullInitialValue)
     } else {
       js.undefined
     }

@@ -9,12 +9,12 @@ trait SingleParentStream[I, O] extends WritableStream[O] with InternalObserver[I
 
   override protected def onWillStart(): Unit = {
     // println(s"${this} > onWillStart")
-    Protected.maybeWillStart(parent)
+    parent.addInternalObserver(this, shouldStart = false)
   }
 
   override protected def onStart(): Unit = {
     // println(s"${this} > onStart")
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
+    Protected.maybeStart(parent)
     super.onStart()
   }
 

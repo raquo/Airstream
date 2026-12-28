@@ -2,6 +2,7 @@ package com.raquo.airstream.javaflow
 
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{EventStream, Observer}
+import com.raquo.airstream.eventbus.EventBus
 import com.raquo.airstream.fixtures.{Effect, ExpectedError, FailOnUnhandledErrors, Log, TestableOwner}
 import com.raquo.airstream.ownership.{Owner, Subscription}
 
@@ -270,5 +271,37 @@ class FlowPublisherStreamSpec extends UnitSpec with FailOnUnhandledErrors {
 
     publisher.onConnected(1)
     assert(log.flush() == "request-1, obs: 1, cancel-1")
+  }
+
+  it("observer is replaced inside subscribe(), new observer gets the events") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = new Log
+    var maybeSub1: Option[Subscription] = None
+    var maybeSubscriber: Option[Flow.Subscriber[? >: Int]] = None
+    lazy val stream: EventStream[Int] = EventStream.fromPublisher(new Flow.Publisher[Int] {
+      def subscribe(subscriber: Flow.Subscriber[? >: Int]): Unit = {
+        log += "subscribe"
+        maybeSubscriber = Some(subscriber)
+        maybeSub1.foreach(_.kill())
+        // The stream has no observers now, but it's still starting
+        subscriber.onSubscribe(new Flow.Subscription {
+          def request(n: Long): Unit = log += "request"
+          def cancel(): Unit = log += "cancel"
+        })
+        stream.addObserver(log.observer("obs2"))
+      }
+    })
+
+    // Switch to `stream` later, so that we have `sub1` when it starts
+    val bus = new EventBus[EventStream[Int]]
+    maybeSub1 = Some(bus.events.flattenSwitch.addObserver(log.observer("obs1")))
+    bus.emit(stream)
+    assert(log.flush() == "subscribe, request")
+
+    maybeSubscriber.get.onNext(1)
+    assert(log.flush() == "obs2: 1")
+
+    owner.killSubscriptions()
+    assert(log.flush() == "cancel")
   }
 }

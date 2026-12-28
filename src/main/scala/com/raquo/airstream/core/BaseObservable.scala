@@ -153,17 +153,30 @@ with DebugOps[Self, A] {
   /** Subscribe an external observer to this observable */
   def addObserver(observer: Observer[A])(implicit owner: Owner): Subscription
 
-  protected def addExternalObserver(observer: Observer[A], owner: Owner): Subscription
-
   protected def onAddedExternalObserver(observer: Observer[A]): Unit
 
-  /** Child observable should call this method on its parents when it is started.
-    * This observable calls [[onStart]] if this action has given it its first observer (internal or external).
+  /** Add an observer. This always calls [[maybeWillStart]], so if we aren't started yet,
+    * we're at least ready to start after this.
     *
-    * I think `shouldCallMaybeWillStart` should be `false` when we're calling this from onStart.
-    * In that case, `maybeWillStart` was already called. #TODO But `maybeWillStart` checks if it was already called, so does it actually matter?
+    * If the child is starting too, that takes two steps:
+    *  - In its [[onWillStart]], it calls this with `shouldStart = false` on its parents.
+    *  - In its [[onStart]], it calls [[maybeStart]] on them.
+    *
+    * User code can run between these two steps, and it can remove other observers of the
+    * parent. The parent must not stop then, because the child needs it. It doesn't,
+    * because it already has the child's observer.
+    *
+    * @param shouldStart
+    *   - `true` if the child is already running, e.g. when it switches to a new parent.
+    *     This also starts us, if we aren't running yet.
+    *   - `false` if the child is only starting, see above. This must be followed by
+    *     [[maybeStart]], even if the observer was removed since then. That also cleans
+    *     up: without observers, we stop right after.
     */
-  protected[airstream] def addInternalObserver(observer: InternalObserver[A], shouldCallMaybeWillStart: Boolean): Unit
+  protected[airstream] def addInternalObserver(
+    observer: InternalObserver[A],
+    shouldStart: Boolean
+  ): Unit
 
   /** Note: do not expose this to end users. See https://github.com/raquo/Airstream/issues/10
     *
@@ -217,9 +230,22 @@ with DebugOps[Self, A] {
   protected[airstream] def removeExternalObserverNow(observer: Observer[A]): Unit
 
   /** Total number of internal and external observers */
-  protected def numAllObservers: Int
+  protected def numObservers: Int
 
-  protected def isStarted: Boolean = numAllObservers > 0
+  @deprecated("numAllObservers renamed to numObservers", since = "18.0.0-M6")
+  protected def numAllObservers: Int = numObservers
+
+  /** Does anyone need us right now?
+    *
+    * Strictly speaking, this is not exactly the same as observable being started.
+    * While we're starting, we can already have observers before [[onStart]] fires,
+    * and we can lose them all before it's done starting, if user code removes them
+    * while starting.
+    */
+  protected def hasObservers: Boolean = numObservers > 0
+
+  @deprecated("isStarted renamed to hasObservers", since = "18.0.0-M6")
+  protected def isStarted: Boolean = hasObservers
 
   protected var isSafeToRemoveObserver: Boolean = true
 
@@ -236,31 +262,49 @@ with DebugOps[Self, A] {
     }
   }
 
-  /** When starting an observable, this is called recursively on every one of its parents that are not started.
-    * This whole chain happens before onStart callback is called. This chain serves to prepare the internal states
-    * of observables that are about to start, e.g. you should update the signal's value to match its parent signal's
-    * value in this callback, if applicable.
+  /** The first of the two steps of starting, called right before [[onStart]]. It should:
+    *  - Add our observer to every parent, using [[addInternalObserver]] with
+    *    `shouldStart = false`. This calls `onWillStart` on the parents that aren't
+    *    started yet, and keeps them from stopping before our [[onStart]].
+    *  - If needed, prepare our own state, e.g. update the signal's value to match its
+    *    parent's. Generally, do this AFTER adding our observer to the parents, because
+    *    that is what brings their values up to date.
     *
-    * Default implementation, for observables that don't need anything,
-    * should be to call `parent.maybeWillStart()` for every parent observable.
+    * [[onStart]] always follows, and should call [[maybeStart]] on every parent.
     *
-    * If custom behaviour is required, you should generally call `parent.maybeWillStart()`
-    * BEFORE your custom logic. Then your logic will be able to make use of parent's
-    * updated value.
+    * If this throws, [[onStart]] is still called, and then [[onStop]], if we have no
+    * observers. That's how we clean up: we may have already added our observer to some of
+    * the parents, and a parent can only stop after it's done starting.
     *
-    * Note: NEVER CALL onWillStart() DIRECTLY
-    *       Call maybeWillStart() instead, it keeps track of important internal state.
+    * #Note: NEVER CALL onWillStart() DIRECTLY
+    *        Call maybeWillStart() instead, it keeps track of important internal state.
     *
-    * Note: THIS METHOD MUST NOT CREATE TRANSACTIONS OR FIRE ANY EVENTS! DO IT IN ONSTART IF NEEDED.
+    * #Note: THIS METHOD MUST NOT CREATE TRANSACTIONS OR FIRE ANY EVENTS! DO IT IN ONSTART IF NEEDED.
     */
   protected def onWillStart(): Unit
 
   protected def maybeWillStart(): Unit
 
-  /** This method is fired when this observable starts working (listening for parent events and/or firing its own events),
-    * that is, when it gets its first Observer (internal or external).
+  /** Call [[onStart]], unless we're already started. This is the second step of starting,
+    * after [[maybeWillStart]]. See [[addInternalObserver]].
+    */
+  protected def maybeStart(): Unit
+
+  /** The second of the two steps of starting, called after [[onWillStart]]. This is where
+    * the observable starts working, e.g. sends a network request, or emits its initial
+    * events. It should also call [[maybeStart]] on every parent.
     *
-    * [[onStart]] can potentially be called multiple times, the second time being after it has stopped (see [[onStop]]).
+    * Usually we already have our first observer (internal or external) at this point. But
+    * we can also lose it before or during this call, or never get it if something throws.
+    * Then, [[onStop]] is called right after this.
+    *
+    * If this throws, this observable emits the error. So, [[maybeStart]] doesn't throw,
+    * and our children can go on to start their other parents.
+    *
+    * [[onStart]] can potentially be called multiple times, the second time being after it
+    * has stopped (see [[onStop]]).
+    *
+    * #Note: NEVER CALL onStart() DIRECTLY, call [[maybeStart]] instead.
     */
   protected def onStart(): Unit = ()
 
@@ -294,11 +338,25 @@ object BaseObservable {
     observable.maybeWillStart()
   }
 
-  @inline def numAllObservers[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Int = {
-    observable.numAllObservers
+  @inline private[airstream] def maybeStart[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Unit = {
+    observable.maybeStart()
   }
 
+  @inline def numObservers[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Int = {
+    observable.numObservers
+  }
+
+  @deprecated("numAllObservers renamed to numObservers", since = "18.0.0-M6")
+  @inline def numAllObservers[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Int = {
+    observable.numObservers
+  }
+
+  @inline def hasObservers[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Boolean = {
+    observable.hasObservers
+  }
+
+  @deprecated("isStarted renamed to hasObservers", since = "18.0.0-M6")
   @inline def isStarted[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Boolean = {
-    observable.isStarted
+    observable.hasObservers
   }
 }

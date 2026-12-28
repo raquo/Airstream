@@ -33,6 +33,9 @@ object Log {
 /** Custom source that logs its starts and stops, with their startIndex. */
 abstract class LoggedSource(name: String, log: Log) {
 
+  /** Called from inside the source's `start` callback */
+  var onStart: Int => Unit = _ => ()
+
   /** Called from inside the source's `stop` callback */
   var onStop: Int => Unit = _ => ()
 
@@ -46,6 +49,7 @@ abstract class LoggedSource(name: String, log: Log) {
   protected def logStart(startIndex: Int): Unit = {
     _isRunning = true
     log += s"$name-start-$startIndex"
+    onStart(startIndex)
   }
 
   protected def logStop(startIndex: Int): Unit = {

@@ -5,6 +5,7 @@ import com.raquo.airstream.core.{AirstreamError, Protected, Signal, Transaction}
 import com.raquo.airstream.distinct.DistinctOps
 import com.raquo.airstream.distinct.DistinctOps.DistinctOp
 import com.raquo.airstream.timing.SyncDelayStream
+import com.raquo.ew.JsArray
 
 import scala.collection.mutable
 import scala.scalajs.js
@@ -43,6 +44,9 @@ class SplitSignal[M[_], Input, Output, Key](
   /** Are we running the `project` callbacks right now? */
   private var isProjecting: Boolean = false
 
+  /** If true, new child signals need our `strictnessObserver`. Others already have it. */
+  private var isObservingInputSignals: Boolean = false
+
   override protected def valueFromParent(parentValue: Try[M[Input]]): Try[M[Output]] = {
     isProjecting = true
     try {
@@ -59,8 +63,23 @@ class SplitSignal[M[_], Input, Output, Key](
   //    likely help in most popular use cases.
   //  - However, don't bother until we can benchmark how much time we spend
   //    in memoization, and how much we'll gain from switching to JS Maps.
-  /** key -> (inputValue, inputSignal, outputValue, lastParentUpdateId) */
-  private val memoized: mutable.Map[Key, (Input, Signal[Input], Output, Int)] = mutable.Map.empty
+  /** key -> (inputValue, inputSignal, outputValue, lastParentUpdateId)
+    *
+    * This must be a LinkedHashMap, to keep the order in which the items were added. We
+    * start the child signals in that order, and then they also update in that order.
+    */
+  private val memoized: mutable.Map[Key, (Input, Signal[Input], Output, Int)] = mutable.LinkedHashMap.empty
+
+  /** All child signals. This is a copy, because starting and stopping them can run user
+    * code that updates `memoized`.
+    */
+  private def inputSignalsCopy: JsArray[Signal[Input]] = {
+    val result = JsArray[Signal[Input]]()
+    memoized.values.foreach { memoizedValue =>
+      result.push(memoizedValue._2)
+    }
+    result
+  }
 
   private val sharedDelayedParent = new SyncDelayStream(parent, after = this)
 
@@ -173,8 +192,8 @@ class SplitSignal[M[_], Input, Output, Key](
                 }
               ).distinctTry(isSame = distinctF)
 
-            if (isStarted) {
-              inputSignal.addInternalObserver(strictnessObserver, shouldCallMaybeWillStart = true)
+            if (isObservingInputSignals) {
+              inputSignal.addInternalObserver(strictnessObserver, shouldStart = true)
             }
 
             val newOutput = project(inputSignal)
@@ -190,14 +209,32 @@ class SplitSignal[M[_], Input, Output, Key](
       }
     )
 
-    memoized.keys.foreach { memoizedKey =>
-      if (!nextKeys.contains(memoizedKey)) {
+    // This is lazy until `toList`, so the list only has the keys that we need to remove.
+    // We need it because we can't remove items from the map while iterating over it.
+    // #TODO[Performance] Is there a more efficient way? This checks every key on every
+    //  update, even if nothing was removed.
+    memoized
+      .keysIterator
+      .filterNot(nextKeys.contains)
+      .toList
+      .foreach { memoizedKey =>
         // dom.console.log(s"${this} memoized.remove ${memoizedKey}")
-        val inputSignal = memoized(memoizedKey)._2
-        inputSignal.removeInternalObserver(strictnessObserver)
-        memoized.remove(memoizedKey)
+        memoized
+          .remove(memoizedKey)
+          .foreach { case (_, inputSignal, _, _) =>
+            // This weird call to `maybeStart` after `removeInternalObserver` is because
+            // of an edge case: if this SplitSignal is between its own `onWillStart` and
+            // `onStart`, then `inputSignal` is half-started: it's already observing its
+            // parent, but it's waiting for SplitSignal's `onStart` to fully start it.
+            // Half-started observables can't just stop, they need to first finish
+            // starting, only then can they be stopped. SplitSignal won't start this
+            // `inputSignal` after we remove it from `memoized`, so we need to
+            // `maybeStart` it here ourselves (only for `maybeStart` to then check if it
+            // still has observers, and stop it if not).
+            inputSignal.removeInternalObserver(strictnessObserver)
+            Protected.maybeStart(inputSignal)
+          }
       }
-    }
 
     if (duplicateKeysConfig.shouldWarn && duplicateKeys.nonEmpty) {
       AirstreamError.sendUnhandledError(
@@ -208,36 +245,26 @@ class SplitSignal[M[_], Input, Output, Key](
     nextOutputs
   }
 
+  override protected def onWillStart(): Unit = {
+    super.onWillStart()
+    isObservingInputSignals = true
+    // Observe all child signals in `memoized`, not just those of the items in the
+    // parent's current list. If the parent has an error, there is no such list, but
+    // `memoized` still has the child signals from before the error. This SplitSignal will
+    // use them again when the parent recovers, so they need `strictnessObserver` too.
+    inputSignalsCopy.forEach(
+      _.addInternalObserver(strictnessObserver, shouldStart = false)
+    )
+  }
+
   override protected def onStart(): Unit = {
-    parent.tryNow().foreach { inputs =>
-      // splittable.foreach has predictable order that users expect (unlike memoized.keys.foreach)
-      splittable.foreach(inputs, (input: Input) => {
-        val memoizedKey = key(input)
-        val maybeInputSignal = memoized.get(memoizedKey).map(_._2)
-        maybeInputSignal.foreach { inputSignal =>
-          // - If inputSignal not found because `parent.tryNow()` and `memoized`
-          //   are temporarily out of sync, it should be added later just fine
-          //   when they sync up.
-          // - Typical pattern is to call Protected.maybeWillStart(inputSignal) in onWillStart,
-          //   but our SplitSignal does not actually depend on these inputSignal-s, so I think
-          //   it's ok to do both onWillStart and onStart for them here.
-          inputSignal.addInternalObserver(strictnessObserver, shouldCallMaybeWillStart = true)
-        }
-      })
-    }
+    inputSignalsCopy.forEach(Protected.maybeStart(_))
     super.onStart()
   }
 
   override protected def onStop(): Unit = {
-    // memoized.keys has no defined order, so we don't want to
-    // use it for starting subscriptions, but for stopping them,
-    // seems fine.
-    // This way we make sure to remove observers from exactly
-    // all items that are in `memoized`, no more, no less.
-    memoized.keys.foreach { memoizedKey =>
-      val inputSignal = memoized(memoizedKey)._2
-      inputSignal.removeInternalObserver(strictnessObserver)
-    }
+    isObservingInputSignals = false
+    inputSignalsCopy.forEach(_.removeInternalObserver(strictnessObserver))
     super.onStop()
   }
 }

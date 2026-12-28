@@ -1,5 +1,7 @@
 package com.raquo.airstream.core
 
+import com.raquo.airstream.util.tryOrFailure
+
 import scala.annotation.nowarn
 import scala.scalajs.js
 import scala.util.{Failure, Success, Try}
@@ -31,7 +33,10 @@ trait WritableSignal[A] extends Signal[A] with WritableObservable[A] {
       // This doesn't change `_lastUpdateId`, because the initial value is not an update.
       // Otherwise, our children would think that they've missed one.
       // dom.console.log(s"${this} -> eval current value from tryNow")
-      val nextValue = initialValueFromParent()
+      // Note: We guard this, because it can run user code that isn't guarded, e.g. a
+      //       custom signal's `initial`. Our observers should get such errors, not
+      //       whoever is adding them.
+      val nextValue = tryOrFailure(initialValueFromParent())
       setCurrentValue(nextValue)
       nextValue
     }

@@ -54,8 +54,7 @@ with SignalWithStreamParent[M[A], A] {
 
   override protected def onWillStart(): Unit = {
     // dom.console.log(s"${this} onWillStart")
-
-    Protected.maybeWillStart(parent)
+    super.onWillStart()
     // Note that there is no deduplication at this stage. The typical distinctCompose
     // filtering is applied LATER, on top of this child signal's output.
     pullNewValueFromParent().foreach(setCurrentValue)

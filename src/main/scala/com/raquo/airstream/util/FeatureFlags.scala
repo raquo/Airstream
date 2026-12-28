@@ -18,7 +18,7 @@ package com.raquo.airstream.util
   */
 object FeatureFlags {
 
-  /** If true, EventBus will check .isStarted condition inside
+  /** If true, EventBus will check .hasObservers condition inside
     * the new transaction, not before creating said transaction.
     *
     * This fixes https://github.com/raquo/Airstream/issues/155

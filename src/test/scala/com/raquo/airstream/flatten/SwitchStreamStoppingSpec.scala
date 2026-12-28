@@ -3,7 +3,7 @@ package com.raquo.airstream.flatten
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{EventStream, Observer, Signal, Transaction}
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedStream, TestableOwner}
+import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, TestableOwner}
 import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.Var
 
@@ -454,5 +454,92 @@ class SwitchStreamStoppingSpec extends UnitSpec with FailOnUnhandledErrors {
     maybeSub2.get.kill()
     assert(log.flush() == "inner2-stop-1")
     assertInnersAreStopped()
+  }
+
+  // -- New inner stream fails to start
+
+  for (parentIsSignal <- List(false, true)) {
+    it(s"new inner stream's `shouldStart` throws: previous inner stream stops (parentIsSignal = $parentIsSignal)") {
+      val f = new Fixture
+      import f._
+      val failing = EventStream.fromCustomSource[Int](
+        shouldStart = _ => throw ExpectedError("shouldStart error"),
+        start = (_, _, _, _) => log += "failing-start",
+        stop = _ => log += "failing-stop"
+      )
+      val parent = Var[EventStream[Int]](inner1.observable)
+      val switched = if (parentIsSignal) parent.signal.flattenSwitch else parent.signal.toStream.flattenSwitch
+      val sub = switched.addObserver(observer("obs"))
+      assert(log.flush() == "inner1-start-1")
+
+      parent.set(failing)
+      assert(log.flush() == "inner1-stop-1, obs: shouldStart error")
+
+      parent.set(inner2.observable)
+      assert(log.flush() == "inner2-start-1")
+
+      inner2.emit(2)
+      assert(log.flush() == "obs: 2")
+
+      sub.kill()
+      assert(log.flush() == "inner2-stop-1")
+      assertInnersAreStopped()
+    }
+  }
+
+  // -- Restarted after the parent has switched
+
+  for (parentIsSignal <- List(false, true)) {
+    // Same as with other streams: they don't remember their events, signals do
+    it(s"restarted after the parent's error: ${if (parentIsSignal) "emits it again" else "doesn't emit it again"} (parentIsSignal = $parentIsSignal)") {
+      val f = new Fixture
+      import f._
+      val parent = Var[EventStream[Int]](inner1.observable)
+      val switched = if (parentIsSignal) parent.signal.flattenSwitch else parent.signal.updates.flattenSwitch
+      val sub = switched.addObserver(observer("obs1"))
+      parent.setError(ExpectedError("parent error"))
+      assert(log.flush() == (
+        if (parentIsSignal) "inner1-start-1, inner1-stop-1, obs1: parent error"
+        else "obs1: parent error"
+      ))
+      sub.kill()
+
+      switched.addObserver(observer("obs2"))
+      assert(log.flush() == (if (parentIsSignal) "obs2: parent error" else "-"))
+
+      parent.set(inner2.observable)
+      inner2.emit(2)
+      assert(log.flush() == "inner2-start-1, obs2: 2")
+
+      owner.killSubscriptions()
+      assert(log.flush() == "inner2-stop-1")
+      assertInnersAreStopped()
+    }
+  }
+
+  // Uses signals' updates, because in case of a regression, a custom stream could be
+  // started without `onWillStart`, and then it wouldn't log anything.
+  it("Signal parent switched while SwitchStream was stopped: only the new inner stream starts") {
+    val f = new Fixture
+    import f._
+    val source1 = new LoggedSignal("source1", log)
+    val source2 = new LoggedSignal("source2", log)
+    val parent = Var[EventStream[Int]](source1.observable.updates)
+    val switchStream = parent.signal.flattenSwitch
+
+    val sub1 = switchStream.addObserver(observer("obs1"))
+    assert(log.flush() == "source1-start-1")
+    sub1.kill()
+    assert(log.flush() == "source1-stop-1")
+
+    parent.set(source2.observable.updates)
+    val sub2 = switchStream.addObserver(observer("obs2"))
+    assert(log.flush() == "source2-start-1")
+
+    source2.emit(2)
+    assert(log.flush() == "obs2: 2")
+
+    sub2.kill()
+    assert(log.flush() == "source2-stop-1")
   }
 }

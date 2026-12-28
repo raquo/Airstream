@@ -19,7 +19,7 @@ with OwnedSignal[B]
 with WritableStrictSignal[B] {
 
   // Note that even if owner kills subscription, this signal might remain due to other listeners
-  override protected[state] def isStarted: Boolean = super.isStarted
+  override protected[state] def hasObservers: Boolean = super.hasObservers
 
   // #TODO[API] Should we switch this `Observer.empty` to `Observer.emptyIgnoreErrors`?
   //  - I'm not sure why we want to send errors into unhandled – even if there are other observers

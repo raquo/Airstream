@@ -97,7 +97,7 @@ class WebStorageVar[A] private[web] (
       // `WritableSignal.fireTry` to avoid both over- and under-reporting of
       // unhandled errors in this Var. The amended logic should have the same
       // outcome (w.r.t. reporting) as if this signal.addObserver did not exist.
-      case _: Throwable if BaseObservable.numAllObservers(signal) > 1 => () // don't report in this case
+      case _: Throwable if BaseObservable.numObservers(signal) > 1 => () // don't report in this case
     },
     handleObserverErrors = false
   ))(owner)

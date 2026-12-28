@@ -72,7 +72,6 @@ with InternalTryObserver[Signal[A]] {
 
   /** Get the current signal's value (or the parent's error), and save its update ID. */
   protected def pullInnerValue(signalTry: Try[Signal[A]]): Try[A] = {
-    // `flatMap` catches the errors that `tryNow()` throws, e.g. in custom signals
     val innerValue = signalTry.flatMap(Protected.tryNow(_))
     // Read this after the value: if it's a strict signal, `tryNow()` can update it
     lastSeenSignalUpdateId = lastUpdateIdOf(signalTry)
@@ -92,11 +91,12 @@ with InternalTryObserver[Signal[A]] {
     }
   )
 
-  /** Start observing the current signal, unless a switch to it is still pending. */
-  protected def addObserverToCurrentSignal(): Unit = {
-    maybeObservedCurrentSignal.foreach(
-      _.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false)
-    )
+  protected def addObserverBeforeStart(signal: Signal[A]): Unit = {
+    signal.addInternalObserver(internalEventObserver, shouldStart = false)
+  }
+
+  protected def startCurrentSignal(): Unit = {
+    maybeObservedCurrentSignal.foreach(Protected.maybeStart)
   }
 
   protected def removeObserverFromCurrentSignal(): Unit = {
@@ -112,7 +112,7 @@ with InternalTryObserver[Signal[A]] {
     * transaction, because things could have changed since then.
     */
   protected def fireLatestValue(trx: Transaction): Unit = {
-    if (isStarted && currentSignalHasUnseenValue) {
+    if (hasObservers && currentSignalHasUnseenValue) {
       maybeCurrentSignalTry.foreach { signalTry =>
         // #Note: Timing is important here.
         // 1. `trx` is a new transaction, since we need that boundary when flattening
@@ -126,16 +126,19 @@ with InternalTryObserver[Signal[A]] {
         //    This is as desired. It lets us emit the next signal's initial value before
         //    emitting subsequent updates to it that might have been triggered by starting it.
         //    Prior to Airstream 15.0.0 the next signal's initial value would have been missed in such cases.
-        val wasSwitchPending = isSwitchPending
         signalTry.foreach(Protected.maybeWillStart(_))
-        fireTry(pullInnerValue(signalTry), trx) // #Note[onStart,trx,loop]
-        // Start observing the signal we switched to.
-        // Note: Except if we were stopped while emitting.
-        //       Then, don't start it, because nothing would stop it.
-        if (isStarted && wasSwitchPending) {
-          signalTry.foreach(
-            _.addInternalObserver(internalEventObserver, shouldCallMaybeWillStart = false)
-          )
+        try {
+          // Check again, because `maybeWillStart` can run user code that stops or restarts us
+          if (hasObservers && currentSignalHasUnseenValue) {
+            if (isSwitchPending) {
+              signalTry.foreach(addObserverBeforeStart)
+            }
+            fireTry(pullInnerValue(signalTry), trx) // #Note[onStart,trx,loop]
+          }
+        } finally {
+          // Do this even if we were stopped, to finish what `maybeWillStart` began.
+          // Without our observer, the signal stops right after this.
+          signalTry.foreach(Protected.maybeStart)
         }
       }
     }
@@ -145,7 +148,7 @@ with InternalTryObserver[Signal[A]] {
     // `parent` can still emit to us after we've stopped, e.g. if we were stopped by
     // another observer of the same event, or while stopping the inner signal. If we
     // switched then, we would briefly start the current signal again.
-    if (isStarted) {
+    if (hasObservers) {
       switchToSignal(nextSignalTry)
     }
   }
@@ -174,7 +177,7 @@ with InternalTryObserver[Signal[A]] {
       // we don't want that common ancestor to be briefly stopped during the switching.
       // Example bug (partially) caused by the previous behaviour: https://github.com/raquo/Airstream/issues/140
       maybePrevSignal.foreach { prevSignal =>
-        prevSignal.addInternalObserver(InternalObserver.empty, shouldCallMaybeWillStart = false)
+        prevSignal.addInternalObserver(InternalObserver.empty, shouldStart = true)
         prevSignal.removeInternalObserver(internalEventObserver)
       }
       setPendingSignal(nextSignalTry)
@@ -183,13 +186,15 @@ with InternalTryObserver[Signal[A]] {
       // failed. The first transaction that runs does the switch.
       // println(s"> init trx from $this SwitchSignalObservable.onTry (new signal)")
       Transaction { trx =>
-        fireLatestValue(trx)
-
-        // Remove temporary observer now that the transition happened
-        // (or if it was aborted – if !isStarted).
-        maybePrevSignal.foreach(
-          _.removeInternalObserver(InternalObserver.empty)
-        )
+        try {
+          fireLatestValue(trx)
+        } finally {
+          // Remove temporary observer now that the transition happened (or if it was
+          // aborted – if !hasObservers, or if something threw).
+          maybePrevSignal.foreach(
+            _.removeInternalObserver(InternalObserver.empty)
+          )
+        }
       }
     }
   }

@@ -1,6 +1,6 @@
 package com.raquo.airstream.common
 
-import com.raquo.airstream.core.{InternalObserver, Observable, Transaction}
+import com.raquo.airstream.core.{InternalObserver, Observable, Protected, Transaction}
 
 import scala.util.Try
 
@@ -8,8 +8,19 @@ trait InternalParentObserver[A] extends InternalObserver[A] {
 
   protected val parent: Observable[A]
 
-  def addToParent(shouldCallMaybeWillStart: Boolean): Unit = {
-    parent.addInternalObserver(this, shouldCallMaybeWillStart)
+  /** Add this observer to the parent, without starting the parent.
+    * Call this in `onWillStart`, and then [[startParent]] in `onStart`.
+    * If you're already running, call both right away.
+    *
+    * See [[com.raquo.airstream.core.BaseObservable.addInternalObserver]].
+    */
+  def addToParent(): Unit = {
+    parent.addInternalObserver(this, shouldStart = false)
+  }
+
+  /** Start the parent if it isn't running yet. Always call this after [[addToParent]]. */
+  def startParent(): Unit = {
+    Protected.maybeStart(parent)
   }
 
   def removeFromParent(): Unit = {

@@ -11,6 +11,9 @@ trait MultiParentSignal[I, O] extends WritableSignal[O] {
   /** This array is read-only, never update it. */
   protected val parents: JsArray[Signal[I]]
 
+  /** Our observers of [[parents]]. They're only added while we're running. */
+  protected val parentObservers: JsArray[InternalParentObserver[?]]
+
   /** `lastUpdateId` of each parent when we last used its value.
     *
     * Unlike other signals, we don't use `-1` for "no value yet": we don't need to detect
@@ -19,7 +22,7 @@ trait MultiParentSignal[I, O] extends WritableSignal[O] {
   protected lazy val _parentLastUpdateIds: JsArray[Int] = parents.map(Protected.lastUpdateId(_))
 
   override protected def onWillStart(): Unit = {
-    parents.forEach(Protected.maybeWillStart(_))
+    parentObservers.forEach(_.addToParent())
     // If we're pending, we were stopped and started again in the current transaction.
     // Our parents might not be up to date yet, so don't use their values now. `syncFire`
     // will calculate our new value when they are.
@@ -33,6 +36,16 @@ trait MultiParentSignal[I, O] extends WritableSignal[O] {
         updateCurrentValueFromParent()
       }
     }
+  }
+
+  override protected def onStart(): Unit = {
+    parentObservers.forEach(_.startParent())
+    super.onStart()
+  }
+
+  override protected def onStop(): Unit = {
+    parentObservers.forEach(_.removeFromParent())
+    super.onStop()
   }
 
   /** Mark the current updates of all parents as used.

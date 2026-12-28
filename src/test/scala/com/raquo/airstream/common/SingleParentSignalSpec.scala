@@ -158,8 +158,9 @@ class SingleParentSignalSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   it("adding an observer does not make a running signal lose the parent's event") {
-    // When `obs1` is removed while `child` is being added, `signal` restarts without calling
-    // `onWillStart`. The next observer must not call it either, because it's already running.
+    // When `obs1` is removed while `child` is being added, `signal` keeps running,
+    // because `child` is already observing it. The next observer must not call
+    // `onWillStart` again.
 
     def test(signal: Signal[Int], source: Signal[Int], set: Int => Unit)(obs2Initial: Int): Unit = {
       implicit val owner: TestableOwner = new TestableOwner

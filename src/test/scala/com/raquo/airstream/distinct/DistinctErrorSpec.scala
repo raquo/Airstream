@@ -435,10 +435,12 @@ class DistinctErrorSpec extends UnitSpec with FailOnUnhandledErrors {
     val sourceVar = Var(0)
     val distinctSignal = sourceVar.signal.distinctBy(key)
     distinctSignal.addObserver(logTo(log, "obs"))
-    InternalParentObserver.fromTry[Int](
+    val internalObserver = InternalParentObserver.fromTry[Int](
       distinctSignal,
       (value, _) => if (value == Success(1)) throw ExpectedError("internal-observer")
-    ).addToParent(shouldCallMaybeWillStart = true)
+    )
+    internalObserver.addToParent()
+    internalObserver.startParent()
     assert(log.flush() == "obs: 0")
 
     sourceVar.set(1)

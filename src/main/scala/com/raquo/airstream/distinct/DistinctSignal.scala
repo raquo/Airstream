@@ -37,7 +37,7 @@ class DistinctSignal[A](
     parentValue: Try[A]
   ): js.UndefOr[Try[A]] = {
     // While we're stopped, `resetOnStop` accepts any update. While running, we always filter.
-    val shouldReset = resetOnStop && !isStarted
+    val shouldReset = resetOnStop && !hasObservers
     try {
       // #Note We check this signal's standard distinction condition with !isSame instead of `==`
       //  because isSame might be something incompatible, e.g. reference equality

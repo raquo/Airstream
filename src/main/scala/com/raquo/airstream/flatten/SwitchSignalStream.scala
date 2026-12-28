@@ -17,21 +17,21 @@ class SwitchSignalStream[A](
   override protected def updateIdOfParentError: Int = 0
 
   override protected def onWillStart(): Unit = {
-    Protected.maybeWillStart(parent)
-    maybeObservedCurrentSignal.foreach(Protected.maybeWillStart(_))
+    parent.addInternalObserver(this, shouldStart = false)
+    maybeObservedCurrentSignal.foreach(addObserverBeforeStart)
   }
 
   override protected def onStart(): Unit = {
     super.onStart()
-    parent.addInternalObserver(this, shouldCallMaybeWillStart = false)
+    Protected.maybeStart(parent)
     // Do this before starting the signal, so that we emit the missed value before any
     // events that it emits on start. Check this here too, not just in `fireLatestValue`:
     // a transaction that we don't need could do a later switch too early.
     if (currentSignalHasUnseenValue) {
       // println(s"> init trx from SwitchSignalStream.onStart")
-      Transaction(fireLatestValue(_))
+      Transaction(fireLatestValue)
     }
-    addObserverToCurrentSignal()
+    startCurrentSignal()
   }
 
   override protected def onStop(): Unit = {

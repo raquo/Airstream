@@ -139,10 +139,12 @@ class TakeDropErrorSpec extends UnitSpec with FailOnUnhandledErrors {
       val source = new LoggedStream("a", log)
       val stream = makeStream(source.observable)
       stream.addObserver(logTo(log, name))
-      InternalParentObserver.fromTry[Int](
+      val internalObserver = InternalParentObserver.fromTry[Int](
         stream,
         (_, _) => throw ExpectedError(s"$name-observer")
-      ).addToParent(shouldCallMaybeWillStart = true)
+      )
+      internalObserver.addToParent()
+      internalObserver.startParent()
       source.emit(5)
       assert(log.flush() == s"a-start-1, $name: 5")
       assertUnhandledErrors(s"$name-observer")

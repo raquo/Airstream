@@ -1,6 +1,6 @@
 package com.raquo.airstream.custom
 
-import com.raquo.airstream.core.{AirstreamError, Transaction, WritableObservable}
+import com.raquo.airstream.core.{AirstreamError, WritableObservable}
 import com.raquo.airstream.custom.CustomSource._
 
 import scala.util.Try
@@ -27,17 +27,12 @@ trait CustomSource[A] extends WritableObservable[A] {
   /** CustomSource is intended for observables that don't synchronously depend on other observables. */
   override protected val topoRank: Int = 1
 
-  protected var startIndex: StartIndex = 0
-
   override protected def onWillStart(): Unit = {
-    startIndex += 1
     config.onWillStart()
   }
 
   override protected def onStart(): Unit = {
-    Try(config.onStart()).recover[Unit] {
-      case err: Throwable => Transaction(fireError(err, _))
-    }
+    config.onStart()
     super.onStart()
   }
 
@@ -123,5 +118,15 @@ object CustomSource {
 
   type GetStartIndex = () => StartIndex
 
+  /** Whether the source is started: `true` from right before `onWillStart` until right
+    * before `onStop`. It doesn't depend on how many observers there are, because those
+    * can come and go while the source is starting.
+    *
+    * For example, if your `start` callback causes the last observer to be removed, this
+    * remains `true` until `start` is done. Then, the source is stopped right away.
+    *
+    * If the source could have been restarted, check [[GetStartIndex]] too. It increments
+    * on every start, before any of your callbacks are called.
+    */
   type GetIsStarted = () => Boolean
 }
