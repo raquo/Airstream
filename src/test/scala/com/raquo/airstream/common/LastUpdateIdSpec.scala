@@ -168,6 +168,35 @@ class LastUpdateIdSpec extends UnitSpec with FailOnUnhandledErrors {
     assert(log.flush() == "obs1: (1,c)")
   }
 
+  // Starting the split signal in its own callback runs the callbacks for the new items.
+  // When that's done, the outer callbacks are still running, so child signals still must
+  // not render the items again. Otherwise, item 2 would be rendered twice.
+  it("split: callback briefly starts the split signal, and then the next callback starts a sibling, each item is rendered once") {
+    val f = new Fixture
+    import f._
+    val items = Var(List(3 -> "a"))
+    val children = mutable.Map[Int, StrictSignal[(Int, String)]]()
+    lazy val split: Signal[List[Int]] = items.signal.splitSeq(_._1) { child =>
+      log += s"render ${child.key}"
+      children.update(child.key, child)
+      if (child.key == 1) {
+        items.set(List(3 -> "c"))
+        start("inner", split).kill()
+      }
+      if (child.key == 2) {
+        items.set(List(2 -> "d", 3 -> "d"))
+        start("sibling", children(3)).kill()
+      }
+      child.key
+    }
+    assert(strict(split).now() == List(3))
+    assert(log.flush() == "render 3")
+
+    items.set(List(1 -> "b", 2 -> "b", 3 -> "b"))
+    assert(children(3).now() == (3 -> "b"))
+    assert(log.flush() == "render 1, inner: List(3), render 2, sibling: (3,c)")
+  }
+
   // Same as above, but here, item 2 comes first, so item 1 is always outdated when it's
   // read. If that rendered the items again, this would never end. `maxRenders` is only
   // there to make this test fail instead.

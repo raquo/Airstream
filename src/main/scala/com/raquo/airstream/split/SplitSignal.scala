@@ -48,11 +48,13 @@ class SplitSignal[M[_], Input, Output, Key](
   private var isObservingInputSignals: Boolean = false
 
   override protected def valueFromParent(parentValue: Try[M[Input]]): Try[M[Output]] = {
+    // This can be nested, if a `project` callback starts or reads this signal
+    val wasProjecting = isProjecting
     isProjecting = true
     try {
       parentValue.map(memoizedProject)
     } finally {
-      isProjecting = false
+      isProjecting = wasProjecting
     }
   }
 
