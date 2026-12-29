@@ -16,12 +16,17 @@ class FetchStreamRestartSpec extends AsyncUnitSpec {
 
     val log: Log = new Log
 
+    var shouldFetchThrow: Boolean = false
+
     private var numRequests = 0
 
     private val fakeFetch: js.Function2[String, dom.RequestInit, js.Promise[dom.Response]] = (_, init) => {
       numRequests += 1
       val requestIndex = numRequests
       log += s"fetch-$requestIndex"
+      if (shouldFetchThrow) {
+        throw new Exception(s"fetch-$requestIndex-error")
+      }
       // Our responses are errors too, because we don't have a real `dom.Response` here
       val response = new js.Promise[dom.Response]((_, reject) => {
         // Like the real `fetch`, fail when the request is aborted
@@ -62,6 +67,23 @@ class FetchStreamRestartSpec extends AsyncUnitSpec {
     delay(50) {
       sub2.kill()
       assert(log.flush() == "obs2: ERR Error: response-2")
+    }
+  }
+
+  it("stopped and restarted right away, but `fetch` throws: only emits that error") {
+    val f = new Fixture
+    import f._
+    val stream: EventStream[String] = FetchStream.get("https://example.invalid")
+    val sub2 = withFakeFetch {
+      stream.addObserver(log.observer("obs1")).kill()
+      shouldFetchThrow = true
+      stream.addObserver(log.observer("obs2"))
+    }
+    assert(log.flush() == "fetch-1, fetch-2, obs2: ERR fetch-2-error")
+
+    delay(50) {
+      sub2.kill()
+      assert(log.flush() == "-")
     }
   }
 

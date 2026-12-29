@@ -135,4 +135,205 @@ final class FetchStreamSpec extends UnitSpec {
       js.Dynamic.global.globalThis.fetch = previousFetch
     }
   }
+
+  /** Logs what the streams do when they're starting and stopping. */
+  private class StartFixture {
+
+    val owner: ManualOwner = new ManualOwner
+
+    val log: Log = new Log
+
+    var shouldFetchThrow: Boolean = false
+
+    private var numRequests = 0
+
+    private val fakeFetch: js.Function2[String, dom.RequestInit, js.Promise[dom.Response]] = (_, init) => {
+      numRequests += 1
+      val requestIndex = numRequests
+      log += s"fetch-$requestIndex"
+      init.signal.foreach(_.onabort = () => log += s"abort-$requestIndex")
+      if (shouldFetchThrow) {
+        throw new Exception(s"fetch-$requestIndex-error")
+      }
+      new js.Promise[dom.Response]((_, _) => ())
+    }
+
+    /** `shouldStart` is called in `onWillStart`, and `start` is called in `onStart`. */
+    def source(name: String, shouldStart: => Boolean = true): EventStream[String] = {
+      EventStream.fromCustomSource[String](
+        shouldStart = _ => {
+          log += s"$name-willStart"
+          shouldStart
+        },
+        start = (_, _, _, _) => log += s"$name-start",
+        stop = _ => log += s"$name-stop"
+      )
+    }
+
+    def withFakeFetch(run: => Unit): Unit = {
+      val globalThis = js.Dynamic.global.globalThis
+      val previousFetch = globalThis.fetch
+      globalThis.fetch = fakeFetch
+      try run finally {
+        owner.killSubscriptions()
+        globalThis.fetch = previousFetch
+      }
+    }
+  }
+
+  it("sends the request and starts the abort source in onStart, not in onWillStart") {
+    val f = new StartFixture
+    import f._
+
+    withFakeFetch {
+      val stream = EventStream.merge(
+        FetchStream.get("https://example.invalid", _.abortStream(source("abortSource"))),
+        source("other")
+      )
+
+      val sub1 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() ==
+        "abortSource-willStart, other-willStart, abortSource-start, fetch-1, other-start"
+      )
+
+      sub1.kill()
+      assert(log.flush() == "abortSource-stop, other-stop")
+
+      // Same when restarting
+      val sub2 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() ==
+        "abortSource-willStart, other-willStart, abortSource-start, fetch-2, other-start"
+      )
+
+      sub2.kill()
+      assert(log.flush() == "abortSource-stop, other-stop")
+    }
+  }
+
+  it("emitOnce: doesn't start the abort source again if there's no new request") {
+    val f = new StartFixture
+    import f._
+
+    withFakeFetch {
+      val stream = FetchStream.get(
+        "https://example.invalid",
+        _.abortStream(source("abortSource")),
+        _.emitOnce(true)
+      )
+
+      val sub1 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() == "abortSource-willStart, abortSource-start, fetch-1")
+
+      sub1.kill()
+      assert(log.flush() == "abortSource-stop")
+
+      val sub2 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() == "-")
+
+      sub2.kill()
+      assert(log.flush() == "-")
+    }
+  }
+
+  it("if `fetch` throws, emits the error, and tries again on the next start") {
+    val f = new StartFixture
+    import f._
+
+    withFakeFetch {
+      val stream = FetchStream.get(
+        "https://example.invalid",
+        _.abortStream(source("abortSource")),
+        _.emitOnce(true)
+      )
+
+      shouldFetchThrow = true
+      val sub1 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() ==
+        "abortSource-willStart, abortSource-start, fetch-1, obs: ERR fetch-1-error"
+      )
+
+      sub1.kill()
+      assert(log.flush() == "abortSource-stop")
+
+      // The first request wasn't sent, so `emitOnce` doesn't prevent this one
+      shouldFetchThrow = false
+      val sub2 = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() == "abortSource-willStart, abortSource-start, fetch-2")
+
+      sub2.kill()
+      assert(log.flush() == "abortSource-stop")
+    }
+  }
+
+  it("if another parent throws in onWillStart, the request is sent and then aborted") {
+    val f = new StartFixture
+    import f._
+
+    withFakeFetch {
+      val stream = EventStream.merge(
+        FetchStream.get(
+          "https://example.invalid",
+          _.abortStream(source("abortSource")),
+          _.abortOnStop()
+        ),
+        source("other", shouldStart = throw new Exception("other-error"))
+      )
+
+      // Ideally, `stream` would emit this error instead. But errors from `shouldStart` are
+      // thrown in `onWillStart`, when we don't have any observers yet.
+      // #TODO[Bug] Emit the errors from `shouldStart` in `onStart`.
+      withClue("[known bug] ") {
+        val error = intercept[Exception] {
+          stream.addObserver(log.observer("obs"))(owner)
+        }
+        assert(error.getMessage == "other-error")
+      }
+
+      // It's surprising that we send the request even though `stream` fails to start. This
+      // is because observables always finish starting before they stop, even if `onWillStart`
+      // throws, so that they can clean up. Undecided if we should avoid this.
+      withClue("[characterization] ") {
+        assert(log.flush() ==
+          "abortSource-willStart, other-willStart, abortSource-start, fetch-1, abort-1, abortSource-stop"
+        )
+      }
+    }
+  }
+
+  // We couldn't abort the request then, because we're not observing the abort source
+  it("if the abort source throws in onWillStart, the request is not sent until the next start") {
+    val f = new StartFixture
+    import f._
+
+    withFakeFetch {
+      var shouldThrow = true
+      val stream = FetchStream.get(
+        "https://example.invalid",
+        _.abortStream(source(
+          "abortSource",
+          shouldStart = if (shouldThrow) throw new Exception("abortSource-error") else true
+        )),
+        _.abortOnStop(),
+        _.emitOnce(true)
+      )
+
+      // Ideally, `stream` would emit this error instead, same as in the test above.
+      // #TODO[Bug] Emit the errors from `shouldStart` in `onStart`.
+      withClue("[known bug] ") {
+        val error = intercept[Exception] {
+          stream.addObserver(log.observer("obs"))(owner)
+        }
+        assert(error.getMessage == "abortSource-error")
+      }
+      assert(log.flush() == "abortSource-willStart")
+
+      // The request wasn't sent, so `emitOnce` doesn't prevent this one
+      shouldThrow = false
+      val sub = stream.addObserver(log.observer("obs"))(owner)
+      assert(log.flush() == "abortSource-willStart, abortSource-start, fetch-1")
+
+      sub.kill()
+      assert(log.flush() == "abort-1, abortSource-stop")
+    }
+  }
 }

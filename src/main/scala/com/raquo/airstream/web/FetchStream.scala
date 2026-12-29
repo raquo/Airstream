@@ -1,6 +1,6 @@
 package com.raquo.airstream.web
 
-import com.raquo.airstream.core.{EventStream, InternalObserver, Transaction, WritableStream}
+import com.raquo.airstream.core.{EventStream, InternalObserver, Protected, Transaction, WritableStream}
 import org.scalajs.dom
 
 import scala.scalajs.js
@@ -183,7 +183,16 @@ class FetchStream private[web] (
     }
   }
 
+  /** Set by [[onWillStart]], to tell [[onStart]] whether to send the request. It's false if:
+    *  - `emitOnce` is set, and we have already sent the request, or
+    *  - [[onWillStart]] has thrown, e.g. in the abort stream's `shouldStart`. [[onStart]] is
+    *    called even then, but we're not observing the abort stream, so it couldn't abort
+    *    the request.
+    */
+  private var shouldSendRequest: Boolean = false
+
   override protected def onWillStart(): Unit = {
+    shouldSendRequest = false
     if (!(emitOnce && hasEmittedEvents)) {
       if (maybeAbortStream.nonEmpty || shouldAbortOnStop) {
         val controller = new dom.AbortController
@@ -193,32 +202,42 @@ class FetchStream private[web] (
       maybeAbortStream.foreach { abortStream =>
         abortStream.addInternalObserver(
           observer = maybeAbortStreamObserver.get, // #Safe: maybeAbortStream.nonEmpty guarantees maybeAbortStreamObserver.nonEmpty
-          shouldStart = true
+          shouldStart = false
         )
       }
-      val responsePromise = dom.Fetch.fetch(url, requestInit)
-      // #TODO[Integrity] Is it ok to emit asynchronously here? Maybe we should save `responsePromise` and emit it `onStart`?
-      //
+      shouldSendRequest = true
+    }
+  }
+
+  override protected def onStart(): Unit = {
+    if (shouldSendRequest) {
+      maybeAbortStream.foreach(Protected.maybeStart(_))
       // If we were stopped and restarted right away, don't emit the previous request too.
+      // Do this before `fetch`, in case that throws.
       // Don't clear this in `onStop`: with `emitOnce`, there's no new request to emit.
       maybeTimeoutHandle.foreach(js.timers.clearTimeout)
+      maybeTimeoutHandle = js.undefined
+      val responsePromise = dom.Fetch.fetch(url, requestInit)
+      // #TODO[Integrity] Is it ok to emit asynchronously here? Maybe we should emit `responsePromise` right away?
       maybeTimeoutHandle = js.timers.setTimeout(0) {
         maybeTimeoutHandle = js.undefined
         Transaction(fireValue(responsePromise, _))
       }
       hasEmittedEvents = true
     }
+    super.onStart()
   }
 
   override protected def onStop(): Unit = {
     if (shouldAbortOnStop) {
-      maybeAbortController.get.abort() // #Safe: shouldAbortOnStop==true guarantees maybeAbortStreamObserver.nonEmpty in onWillStart
+      maybeAbortController.get.abort() // #Safe: onWillStart creates maybeAbortController if shouldAbortOnStop==true
     }
     // Stop `abortStream` last, because that can run user code that starts this stream
     // again, and that creates a new abort controller.
     maybeAbortStream.foreach { abortStream =>
       abortStream.removeInternalObserver(maybeAbortStreamObserver.get) // #Safe: maybeAbortStream.nonEmpty guarantees maybeAbortStreamObserver.nonEmpty
     }
+    super.onStop()
   }
 }
 

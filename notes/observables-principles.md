@@ -158,10 +158,6 @@ Between these two steps, the observable is **half-started**: it hasn't started w
 
 For how to implement this, see the scaladocs of `onWillStart` and `onStart`, and base traits like `SingleParentStream` and `MultiParentSignal`.
 
-#### Where we don't follow this yet
-
-- **`FetchStream`** sends its request and starts its abort stream in `onWillStart`. (BUGS.md#68)
-
 
 ### Observables can't stop until they're fully started
 
