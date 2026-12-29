@@ -21,10 +21,24 @@ class WriteBus[A](
     * To remove this source manually, call .kill() on the resulting Subscription.
     */
   def addSource(sourceStream: EventStream[A])(implicit owner: Owner): Subscription = {
-    stream.addSource(sourceStream)
-    new Subscription(owner, cleanup = () => {
-      stream.removeSource(sourceStream)
-    })
+    val source = new EventBusSource(sourceStream)
+    // Do this before adding the source, because `owner` can refuse the subscription, by
+    // throwing or killing it, e.g. if the owner is already dead.
+    val subscription = new Subscription(owner, cleanup = () => stream.removeSource(source))
+    if (!subscription.isKilled) {
+      try {
+        stream.addSource(source)
+      } catch {
+        case err: Throwable =>
+          // The source's `onWillStart` has thrown. The caller won't get the subscription,
+          // so don't leave it in the owner. This also removes the source.
+          if (!subscription.isKilled) {
+            subscription.kill()
+          }
+          throw err
+      }
+    }
+    subscription
   }
 
   def contracomposeWriter[B](operator: EventStream[B] => EventStream[A])(implicit owner: Owner): WriteBus[B] = {

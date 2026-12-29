@@ -161,7 +161,6 @@ For how to implement this, see the scaladocs of `onWillStart` and `onStart`, and
 #### Where we don't follow this yet
 
 - **`FetchStream`** sends its request and starts its abort stream in `onWillStart`. (BUGS.md#68)
-- **`EventBusStream`:** if one of its sources is removed while `EventBusStream` is starting, e.g. in another source's `start` callback, it can skip the next source, and never start it. (BUGS.md#6)
 
 
 ### Observables can't stop until they're fully started
