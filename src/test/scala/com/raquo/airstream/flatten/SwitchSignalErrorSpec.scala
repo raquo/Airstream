@@ -47,9 +47,9 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
 
     // -- Outdated errors
 
-    // It's right that `obs` doesn't get the outdated error. But ideally, we would report
-    // it as unhandled, because nobody else gets it either. We don't, because errors that
-    // are replaced before anyone sees them are very rare.
+    // Ideally, we wouldn't swallow errors: `obs1` would get "no admin", then "login". But
+    // for that, we'd need a queue of pending switches. Now, nobody gets this error, and
+    // it's not reported as unhandled either.
     it(s"[known limitation] $name: parent's observer switches it from an error to a signal, the error is lost") {
       val f = new Fixture
       import f._
@@ -74,9 +74,9 @@ class SwitchSignalErrorSpec extends UnitSpec with FailOnUnhandledErrors {
       assertUnhandledErrors()
     }
 
-    // Same as above, but here, the inner signal's observer did get the error, so it's not
-    // lost, and there's nothing to improve.
-    it(s"$name: inner signal's observer replaces its error, only emits the latest update") {
+    // Same as above, but here, it's the inner signal's error, and its own observer gets it.
+    // Ideally, `obs1` would get "two", then 3.
+    it(s"[known limitation] $name: inner signal's observer replaces its error, only emits the latest update") {
       val f = new Fixture
       import f._
       val inner = Var(1)

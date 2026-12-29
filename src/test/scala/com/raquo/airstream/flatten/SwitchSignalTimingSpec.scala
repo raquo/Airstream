@@ -41,11 +41,14 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
   // `flatMapSwitch` emits the first one in a new transaction, but that's scheduled
   // after the transaction in which `inner` emits the second one. By then, the first
   // update is outdated, so `flatMapSwitch` into a signal skips it.
+  // Ideally, we wouldn't swallow updates: `obs` should get (2,1), then (2,2), like
+  // observers of `inner` do. Same for (3,2), then (3,3). But for that, `flatMapSwitch`
+  // would need to keep a queue of pending updates and switches.
   for ((name, makeChild) <- List[(String, Signal[(Int, Int)] => Observable[(Int, Int)])](
     ("signal.flatMapSwitch(signal)", inner => Val(1).flatMapSwitch(_ => inner)),
     ("stream.flatMapSwitch(signal)", inner => EventStream.fromValue(1).flatMapSwitch(_ => inner))
   )) {
-    it(s"$name: inner signal emits twice for one update, only emits the latest one") {
+    it(s"[known limitation] $name: inner signal emits twice for one update, only emits the latest one") {
       val f = new Fixture
       import f._
       val x = Var(1)
@@ -81,12 +84,13 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
   }
 
   // Same as above, but here, `inner` has two updates, because its observer updates it.
+  // Ideally, `obs1` would get 2, then 3.
   for ((name, makeChild, afterRestart) <- List[(String, Signal[Int] => Observable[Int], String)](
     ("signal.flatMapSwitch(signal)", inner => Val(1).flatMapSwitch(_ => inner), "kill, obs2: 3"),
     // We've already emitted 3, so this doesn't emit it again
     ("stream.flatMapSwitch(signal)", inner => EventStream.fromValue(1, emitOnce = true).flatMapSwitch(_ => inner), "kill")
   )) {
-    it(s"$name: inner signal's observer updates it, only emits the latest update") {
+    it(s"[known limitation] $name: inner signal's observer updates it, only emits the latest update") {
       val f = new Fixture
       import f._
       val inner = Var(1)
@@ -178,8 +182,11 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
     start("obs", isA.signal.flatMapSwitch(if (_) a.signal else b.signal))
     assert(log.flush() == "obs: 0")
 
+    // Ideally, we wouldn't swallow updates: `obs` would get 2, then 100.
     a.set(2)
-    assert(log.flush() == "obs: 100")
+    withClue("[known limitation] ") {
+      assert(log.flush() == "obs: 100")
+    }
 
     a.set(3)
     assert(log.flush() == "-")
@@ -208,10 +215,12 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
   // An observer of the parent makes it switch again, so when `switched` gets the parent's
   // event with `b`, the parent has already scheduled the update to `c`.
   // We only switch to `c`, and never start `b`.
+  // Ideally, we wouldn't swallow the parent's events: we would switch to `b`, and then to
+  // `c`, so `obs` would get 2, then 3. But for that, we'd need a queue of pending switches.
   for (isStream <- List(false, true)) {
     val name = if (isStream) "stream.flattenSwitch with signals" else "signal.flattenSwitch"
 
-    it(s"$name: parent's observer switches it again, only switches to the latest signal") {
+    it(s"[known limitation] $name: parent's observer switches it again, only switches to the latest signal") {
       val f = new ThreeSignalsFixture
       import f._
       val parent = Var(signalA)
@@ -239,7 +248,8 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
 
     // Same, but the parent switches to `b`, `c`, and `b` again. Both times, `b` is in the
     // same `Success`.
-    it(s"$name: parent's observer switches it to another signal and back, only switches once") {
+    // Ideally, we would switch every time, so `obs` would get 2, 3, and 2 again.
+    it(s"[known limitation] $name: parent's observer switches it to another signal and back, only switches once") {
       val f = new ThreeSignalsFixture
       import f._
       val bTry: Try[Signal[Int]] = Success(signalB)
@@ -268,7 +278,8 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       assert(!c.isRunning)
     }
 
-    it(s"$name: parent's observer switches it back to the previous signal, does not restart it") {
+    // Ideally, we would switch to `b`, and then back to `a`, so `obs` would get 2, then 1.
+    it(s"[known limitation] $name: parent's observer switches it back to the previous signal, does not restart it") {
       val f = new ThreeSignalsFixture
       import f._
       val parent = Var(signalA)
@@ -276,12 +287,8 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       start("obs", if (isStream) parent.signal.toStream.flattenSwitch else parent.signal.flattenSwitch)
       assert(log.flush() == "obs: 1, a-start-1")
 
-      // Ideally, this would not emit anything, see the same comment in "switches it from a
-      // derived signal back to its source".
       parent.set(signalB)
-      withClue("[known limitation] ") {
-        assert(log.flush() == "obs: 1")
-      }
+      assert(log.flush() == "obs: 1")
 
       a.emit(10)
       assert(log.flush() == "obs: 11")
@@ -302,8 +309,11 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       start("obs", if (isStream) parent.signal.toStream.flattenSwitch else parent.signal.flattenSwitch)
       assert(log.flush() == "obs: 1, a-start-1")
 
+      // Ideally, we wouldn't swallow the parent's events: `obs` would get 2, then 100.
       parent.set(signalB)
-      assert(log.flush() == "obs: 100")
+      withClue("[known limitation] ") {
+        assert(log.flush() == "obs: 100")
+      }
 
       a.emit(10)
       assert(log.flush() == "obs: 110")
@@ -859,8 +869,7 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       val switched = startSwitched(f, page)(p => if (p == "raw") raw else formatted)
       assert(log.flush() == "obs1: 1")
 
-      // Ideally, this would not emit anything, because we've ended up with the same signal.
-      // But we would need to remember the previous signal for that.
+      // Ideally, we wouldn't swallow the parent's events: `obs1` would get $1, then 1.
       page.set("formatted")
       withClue("[known limitation] ") {
         assert(log.flush() == "obs1: 1")
@@ -926,8 +935,11 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
         val switched = startSwitched(f, page)(inners)
         assert(log.flush() == "obs1: 1")
 
+        // Ideally, we wouldn't swallow the parent's events: `obs1` would get 10, then 100.
         page.set("admin")
-        assert(log.flush() == "obs1: 100")
+        withClue("[known limitation] ") {
+          assert(log.flush() == "obs1: 100")
+        }
 
         home.set(2)
         admin.set(11)
@@ -985,8 +997,11 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       val switched = startSwitched(f, page)(p => Val(p))
       assert(log.flush() == "obs1: home")
 
+      // Ideally, we wouldn't swallow the parent's events: `obs1` would get "admin" first.
       page.set("admin")
-      assert(log.flush() == "obs1: login")
+      withClue("[known limitation] ") {
+        assert(log.flush() == "obs1: login")
+      }
 
       kill()
       start("obs2", switched)
@@ -1001,8 +1016,11 @@ class SwitchSignalTimingSpec extends UnitSpec with FailOnUnhandledErrors {
       val switched = startSwitched(f, page)(p => if (p == "home") Val(p) else throw new Exception(s"no $p"))
       assert(log.flush() == "obs1: home")
 
+      // Ideally, we wouldn't swallow errors: `obs1` would get "no admin" first.
       page.set("admin")
-      assert(log.flush() == "obs1: ERR no login")
+      withClue("[known limitation] ") {
+        assert(log.flush() == "obs1: ERR no login")
+      }
 
       kill()
       start("obs2", switched)

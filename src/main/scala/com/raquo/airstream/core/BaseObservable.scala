@@ -244,7 +244,10 @@ with DebugOps[Self, A] {
     */
   protected def hasObservers: Boolean = numObservers > 0
 
-  @deprecated("isStarted renamed to hasObservers", since = "18.0.0-M6")
+  @deprecated(
+    "isStarted is now called hasObservers, because that's what it checks. It's not the same as being started. If you need to know where the observable is in its lifecycle, use WritableObservable's isStopped instead. See notes/observables-principles.md",
+    since = "18.0.0-M6"
+  )
   protected def isStarted: Boolean = hasObservers
 
   protected var isSafeToRemoveObserver: Boolean = true
@@ -272,9 +275,12 @@ with DebugOps[Self, A] {
     *
     * [[onStart]] always follows, and should call [[maybeStart]] on every parent.
     *
-    * If this throws, [[onStart]] is still called, and then [[onStop]], if we have no
-    * observers. That's how we clean up: we may have already added our observer to some of
-    * the parents, and a parent can only stop after it's done starting.
+    * This should not throw. Run code that can throw in [[onStart]], or catch the error, and
+    * use it as the signal's value. If this throws anyway, we finish starting as usual, but
+    * then we throw the error at whoever is starting us, instead of emitting it. Usually,
+    * that's `addObserver`: in case of such an error, it doesn't add its observer, so if we
+    * have no other observers (typical, as we're in `onWillStart`), we stop right after
+    * starting.
     *
     * #Note: NEVER CALL onWillStart() DIRECTLY
     *        Call maybeWillStart() instead, it keeps track of important internal state.
@@ -355,7 +361,10 @@ object BaseObservable {
     observable.hasObservers
   }
 
-  @deprecated("isStarted renamed to hasObservers", since = "18.0.0-M6")
+  @deprecated(
+    "isStarted is now called hasObservers, because that's what it checks. It's not the same as being started: an observable that is still starting can already have observers, or not have any yet. See notes/observables-principles.md",
+    since = "18.0.0-M6"
+  )
   @inline def isStarted[O[+_] <: Observable[?]](observable: BaseObservable[O, ?]): Boolean = {
     observable.hasObservers
   }
