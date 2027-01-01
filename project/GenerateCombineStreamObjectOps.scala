@@ -34,7 +34,7 @@ case class GenerateCombineStreamObjectOps(
           line(s"combineWithFn(${tupleType(n, "s")})(Tuple${n}.apply[${tupleType(n)}])")
         }
         line()
-        line("/** @param combinator Must not throw! */")
+        line("/** @param combinator Note: guarded against exceptions */")
         enter(s"def combineWithFn[${tupleType(n)}, Out](") {
           line((1 to n).map(i => s"s${i}: EventSource[T${i}]").mkString(", "))
         }

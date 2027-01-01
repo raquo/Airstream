@@ -8,7 +8,7 @@ import scala.util.Try
 
 /**
   * @param parents Never update this array - this signal owns it.
-  * @param combinator Must not throw! Must be pure.
+  * @param combinator Must be pure. Note: guarded against exceptions
   */
 class CombineSignalN[A, Out](
   override protected val parents: JsArray[Signal[A]],

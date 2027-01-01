@@ -18,7 +18,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2)(Tuple2.apply[T1, T2])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, Out](
     s1: SignalSource[T1], s2: SignalSource[T2]
   )(
@@ -41,7 +41,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3)(Tuple3.apply[T1, T2, T3])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3]
   )(
@@ -65,7 +65,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4)(Tuple4.apply[T1, T2, T3, T4])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4]
   )(
@@ -90,7 +90,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5)(Tuple5.apply[T1, T2, T3, T4, T5])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5]
   )(
@@ -116,7 +116,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6)(Tuple6.apply[T1, T2, T3, T4, T5, T6])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6]
   )(
@@ -143,7 +143,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7)(Tuple7.apply[T1, T2, T3, T4, T5, T6, T7])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7]
   )(
@@ -171,7 +171,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8)(Tuple8.apply[T1, T2, T3, T4, T5, T6, T7, T8])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8]
   )(
@@ -200,7 +200,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9)(Tuple9.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9]
   )(
@@ -230,7 +230,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10)(Tuple10.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10]
   )(
@@ -261,7 +261,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11)(Tuple11.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11]
   )(
@@ -293,7 +293,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12)(Tuple12.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12]
   )(
@@ -326,7 +326,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13)(Tuple13.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13]
   )(
@@ -360,7 +360,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14)(Tuple14.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14]
   )(
@@ -395,7 +395,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15)(Tuple15.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15]
   )(
@@ -431,7 +431,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16)(Tuple16.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16]
   )(
@@ -468,7 +468,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17)(Tuple17.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17]
   )(
@@ -506,7 +506,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18)(Tuple18.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17], s18: SignalSource[T18]
   )(
@@ -545,7 +545,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19)(Tuple19.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17], s18: SignalSource[T18], s19: SignalSource[T19]
   )(
@@ -585,7 +585,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20)(Tuple20.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17], s18: SignalSource[T18], s19: SignalSource[T19], s20: SignalSource[T20]
   )(
@@ -626,7 +626,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21)(Tuple21.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17], s18: SignalSource[T18], s19: SignalSource[T19], s20: SignalSource[T20], s21: SignalSource[T21]
   )(
@@ -668,7 +668,7 @@ trait CombineSignalObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22)(Tuple22.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, Out](
     s1: SignalSource[T1], s2: SignalSource[T2], s3: SignalSource[T3], s4: SignalSource[T4], s5: SignalSource[T5], s6: SignalSource[T6], s7: SignalSource[T7], s8: SignalSource[T8], s9: SignalSource[T9], s10: SignalSource[T10], s11: SignalSource[T11], s12: SignalSource[T12], s13: SignalSource[T13], s14: SignalSource[T14], s15: SignalSource[T15], s16: SignalSource[T16], s17: SignalSource[T17], s18: SignalSource[T18], s19: SignalSource[T19], s20: SignalSource[T20], s21: SignalSource[T21], s22: SignalSource[T22]
   )(

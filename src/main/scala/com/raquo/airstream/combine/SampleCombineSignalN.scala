@@ -14,7 +14,7 @@ import scala.util.Try
   * Works similar to Rx's "withLatestFrom", except without glitches (see a diamond case test for this in GlitchSpec).
   *
   * @param sampledSignals Never update this array - this signal owns it.
-  * @param combinator     Note: Must not throw! Must be pure.
+  * @param combinator     Must be pure. Note: guarded against exceptions
   */
 class SampleCombineSignalN[A, Out](
   samplingSignal: Signal[A],

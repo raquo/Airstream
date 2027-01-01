@@ -18,7 +18,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2)(Tuple2.apply[T1, T2])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, Out](
     s1: EventSource[T1], s2: EventSource[T2]
   )(
@@ -41,7 +41,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3)(Tuple3.apply[T1, T2, T3])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3]
   )(
@@ -65,7 +65,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4)(Tuple4.apply[T1, T2, T3, T4])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4]
   )(
@@ -90,7 +90,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5)(Tuple5.apply[T1, T2, T3, T4, T5])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5]
   )(
@@ -116,7 +116,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6)(Tuple6.apply[T1, T2, T3, T4, T5, T6])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6]
   )(
@@ -143,7 +143,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7)(Tuple7.apply[T1, T2, T3, T4, T5, T6, T7])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7]
   )(
@@ -171,7 +171,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8)(Tuple8.apply[T1, T2, T3, T4, T5, T6, T7, T8])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8]
   )(
@@ -200,7 +200,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9)(Tuple9.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9]
   )(
@@ -230,7 +230,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10)(Tuple10.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10]
   )(
@@ -261,7 +261,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11)(Tuple11.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11]
   )(
@@ -293,7 +293,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12)(Tuple12.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12]
   )(
@@ -326,7 +326,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13)(Tuple13.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13]
   )(
@@ -360,7 +360,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14)(Tuple14.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14]
   )(
@@ -395,7 +395,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15)(Tuple15.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15]
   )(
@@ -431,7 +431,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16)(Tuple16.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16]
   )(
@@ -468,7 +468,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17)(Tuple17.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17]
   )(
@@ -506,7 +506,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18)(Tuple18.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17], s18: EventSource[T18]
   )(
@@ -545,7 +545,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19)(Tuple19.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17], s18: EventSource[T18], s19: EventSource[T19]
   )(
@@ -585,7 +585,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20)(Tuple20.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17], s18: EventSource[T18], s19: EventSource[T19], s20: EventSource[T20]
   )(
@@ -626,7 +626,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21)(Tuple21.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17], s18: EventSource[T18], s19: EventSource[T19], s20: EventSource[T20], s21: EventSource[T21]
   )(
@@ -668,7 +668,7 @@ trait CombineStreamObjectOps {
     combineWithFn(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22)(Tuple22.apply[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22])
   }
 
-  /** @param combinator Must not throw! */
+  /** @param combinator Note: guarded against exceptions */
   def combineWithFn[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, Out](
     s1: EventSource[T1], s2: EventSource[T2], s3: EventSource[T3], s4: EventSource[T4], s5: EventSource[T5], s6: EventSource[T6], s7: EventSource[T7], s8: EventSource[T8], s9: EventSource[T9], s10: EventSource[T10], s11: EventSource[T11], s12: EventSource[T12], s13: EventSource[T13], s14: EventSource[T14], s15: EventSource[T15], s16: EventSource[T16], s17: EventSource[T17], s18: EventSource[T18], s19: EventSource[T19], s20: EventSource[T20], s21: EventSource[T21], s22: EventSource[T22]
   )(

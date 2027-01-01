@@ -9,7 +9,7 @@ import scala.util.Try
 
 /**
   * @param parentStreams Never update this array - this stream owns it.
-  * @param combinator Must not throw! Must be pure.
+  * @param combinator Must be pure. Note: guarded against exceptions
   */
 class CombineStreamN[A, Out](
   parentStreams: JsArray[EventStream[A]],

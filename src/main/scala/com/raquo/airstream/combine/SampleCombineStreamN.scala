@@ -15,7 +15,7 @@ import scala.util.Try
   * Works similar to Rx's "withLatestFrom", except without glitches (see a diamond case test for this in GlitchSpec).
   *
   * @param sampledSignals Never update this array - this stream owns it.
-  * @param combinator Note: Must not throw!
+  * @param combinator Note: guarded against exceptions
   */
 class SampleCombineStreamN[A, Out](
   samplingStream: EventStream[A],

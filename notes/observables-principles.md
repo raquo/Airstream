@@ -77,7 +77,6 @@ page.set("admin")
 
 #### Where we don't follow this yet
 
-- **`combineWithFn`:** if its callback throws, other observables that depend on the same parents can miss that event. (BUGS.md#31)
 - **`flatMapSwitch` into signals:** if the inner signal updates again before `flatMapSwitch` has emitted the previous update, the previous update is swallowed. This avoids emitting them in the wrong order, see [Observables should keep events in order when emitting in new transactions](#observables-should-keep-events-in-order-when-emitting-in-new-transactions). (BUGS.md#70)
 
 
@@ -361,7 +360,3 @@ The `onStart` errors are emitted in a new transaction. However, in rare cases, t
 - **The observable could be stopped and started again.** Then, the error is from the previous run. The new run may well have succeeded, so emitting the old error now would be misleading.
 
 So, in these cases, the error is reported as unhandled instead.
-
-#### Where we don't follow this yet
-
-- **`combineWithFn` on signals calls its callback in `onWillStart` when it's restarted.** If the callback throws then, the error is thrown instead of emitted. Usually, `addObserver` throws it, and the observer isn't added. (BUGS.md#69)

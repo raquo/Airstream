@@ -45,14 +45,16 @@ trait CombineObservable[A] extends SyncObservable[A] { this: WritableObservable[
 
 object CombineObservable {
 
+  /** @param combinator Note: guarded against exceptions */
   def tupleCombinator[A, B, O](combinator: (A, B) => O)(try1: Try[A], try2: Try[B]): Try[O] = {
     if (try1.isSuccess && try2.isSuccess) {
-      Success(combinator(try1.get, try2.get))
+      Try(combinator(try1.get, try2.get))
     } else {
       Failure(CombinedError(List(try1.toEither.left.toOption, try2.toEither.left.toOption)))
     }
   }
 
+  /** @param combinator Note: guarded against exceptions */
   def jsArrayCombinator[A, B](trys: JsArray[Try[A]], combinator: JsArray[A] => B): Try[B] = {
     var allSuccess: Boolean = true
     trys.forEach { t =>
@@ -62,7 +64,7 @@ object CombineObservable {
     }
     if (allSuccess) {
       val values = trys.map(_.get)
-      Success(combinator(values))
+      Try(combinator(values))
     } else {
       val errors = trys.map {
         case Failure(err) => Some(err)
