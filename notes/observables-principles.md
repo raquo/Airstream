@@ -364,4 +364,4 @@ So, in these cases, the error is reported as unhandled instead.
 
 #### Where we don't follow this yet
 
-- **Some errors are still thrown in `onWillStart`,** so they are thrown instead of emitted: from `shouldStart` of a [custom source](../README.md#custom-event-sources) or from the callback of `combineWithFn` on signals, when it's restarted. Usually, `addObserver` throws them, and the observer isn't added. (BUGS.md#69)
+- **`combineWithFn` on signals calls its callback in `onWillStart` when it's restarted.** If the callback throws then, the error is thrown instead of emitted. Usually, `addObserver` throws it, and the observer isn't added. (BUGS.md#69)

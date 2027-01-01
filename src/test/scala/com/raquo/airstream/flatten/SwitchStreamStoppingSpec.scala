@@ -3,7 +3,7 @@ package com.raquo.airstream.flatten
 import com.raquo.airstream.UnitSpec
 import com.raquo.airstream.core.{EventStream, Observer, Signal, Transaction}
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, TestableOwner}
+import com.raquo.airstream.fixtures.{ExpectedError, FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, OnWillStartStream, TestableOwner}
 import com.raquo.airstream.ownership.Subscription
 import com.raquo.airstream.state.Var
 
@@ -459,21 +459,17 @@ class SwitchStreamStoppingSpec extends UnitSpec with FailOnUnhandledErrors {
   // -- New inner stream fails to start
 
   for (parentIsSignal <- List(false, true)) {
-    it(s"new inner stream's `shouldStart` throws: previous inner stream stops (parentIsSignal = $parentIsSignal)") {
+    it(s"new inner stream's `onWillStart` throws: previous inner stream stops (parentIsSignal = $parentIsSignal)") {
       val f = new Fixture
       import f._
-      val failing = EventStream.fromCustomSource[Int](
-        shouldStart = _ => throw ExpectedError("shouldStart error"),
-        start = (_, _, _, _) => log += "failing-start",
-        stop = _ => log += "failing-stop"
-      )
+      val failing = new OnWillStartStream[Int](throw ExpectedError("onWillStart error"))
       val parent = Var[EventStream[Int]](inner1.observable)
       val switched = if (parentIsSignal) parent.signal.flattenSwitch else parent.signal.toStream.flattenSwitch
       val sub = switched.addObserver(observer("obs"))
       assert(log.flush() == "inner1-start-1")
 
       parent.set(failing)
-      assert(log.flush() == "inner1-stop-1, obs: shouldStart error")
+      assert(log.flush() == "inner1-stop-1, obs: onWillStart error")
 
       parent.set(inner2.observable)
       assert(log.flush() == "inner2-start-1")

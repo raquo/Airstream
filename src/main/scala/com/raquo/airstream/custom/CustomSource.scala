@@ -3,6 +3,7 @@ package com.raquo.airstream.custom
 import com.raquo.airstream.core.{AirstreamError, WritableObservable}
 import com.raquo.airstream.custom.CustomSource._
 
+import scala.scalajs.js
 import scala.util.Try
 
 // @TODO[Docs] Write docs and link to that.
@@ -27,13 +28,26 @@ trait CustomSource[A] extends WritableObservable[A] {
   /** CustomSource is intended for observables that don't synchronously depend on other observables. */
   override protected val topoRank: Int = 1
 
+  /** The error that `config.onWillStart` has thrown, e.g. from the user's `shouldStart`. */
+  private var maybeWillStartError: js.UndefOr[Throwable] = js.undefined
+
   override protected def onWillStart(): Unit = {
-    config.onWillStart()
+    try {
+      config.onWillStart()
+    } catch {
+      // If we threw this here, our observers would not get it, so we do that in `onStart`.
+      case err: Throwable => maybeWillStartError = err
+    }
   }
 
   override protected def onStart(): Unit = {
-    config.onStart()
-    super.onStart()
+    maybeWillStartError.fold {
+      config.onStart()
+      super.onStart()
+    } { err =>
+      maybeWillStartError = js.undefined
+      throw err
+    }
   }
 
   override protected def onStop(): Unit = {
@@ -50,7 +64,11 @@ trait CustomSource[A] extends WritableObservable[A] {
 
 object CustomSource {
 
-  /** See docs for custom sources */
+  /** See docs for custom sources
+    *
+    * If `onWillStart` throws, the source doesn't call `onStart`, and emits the error. It
+    * still calls `onStop` later, to clean up whatever `onWillStart` did before it threw.
+    */
   final class Config private (
     val onWillStart: () => Unit,
     val onStart: () => Unit,
@@ -62,6 +80,8 @@ object CustomSource {
       *    if `passes` returns true at that time
       *  - `stop` will be run when the CustomSource is about to stop
       *    if your `start` code ran the last time CustomSource started
+      *
+      * If `passes` throws, neither of them is run, and the CustomSource emits the error.
       */
     def when(passes: () => Boolean): Config = {
       var passed = false

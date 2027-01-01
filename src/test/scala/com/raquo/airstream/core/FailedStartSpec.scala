@@ -1,8 +1,9 @@
 package com.raquo.airstream.core
 
 import com.raquo.airstream.UnitSpec
+import com.raquo.airstream.custom.{CustomSignalSource, CustomSource, CustomStreamSource}
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, TestableOneTimeOwner, TestableOwner}
+import com.raquo.airstream.fixtures.{FailOnUnhandledErrors, Log, LoggedSignal, LoggedStream, OnWillStartStream, TestableOneTimeOwner, TestableOwner}
 import com.raquo.airstream.ownership.{DynamicOwner, DynamicSubscription, Owner, Subscription}
 
 import scala.util.{Success, Try}
@@ -219,98 +220,76 @@ class FailedStartSpec extends UnitSpec with FailOnUnhandledErrors {
 
   // -- onWillStart
 
-  // #TODO[Bug] If `shouldStart` throws, `addObserver` and `addSource` should not throw.
-  // The observer should get the error, like it does if `onStart` throws. But
-  // `shouldStart` runs in `onWillStart`, before the observer is added, so there's nobody
-  // to emit it to yet.
+  // Observables should not throw in `onWillStart`, see `notes/observables-principles.md`.
+  // But if they do, e.g. in a custom subclass, `addObserver` and `addSource` throw that
+  // error, and we clean up.
 
-  it("a parent's `shouldStart` throws: other parents are stopped, and events are not duplicated later") {
+  it("a parent's `onWillStart` throws: other parents are stopped, and events are not duplicated later") {
     val ctx = new Context
     import ctx._
-    val throwing = EventStream.fromCustomSource[Int](
-      shouldStart = _ => { throwIfNeeded("shouldStart error"); true },
-      start = (_, _, _, _) => log += "throwing-start",
-      stop = _ => log += "throwing-stop"
-    )
+    val throwing = new OnWillStartStream[Int](throwIfNeeded("onWillStart error"))
     val merged = EventStream.merge(s.observable, aUpdates, throwing)
 
     // Other parents are started too, because we always finish starting before we stop
-    withClue("[known bug] ") {
-      assert(logFailure(merged.addObserver(log.observer("obs1"))) ==
-        "map: 0, s-start-1, a-start-1, s-stop-1, a-stop-1, THROWN shouldStart error"
-      )
-    }
+    assert(logFailure(merged.addObserver(log.observer("obs1"))) ==
+      "map: 0, s-start-1, a-start-1, s-stop-1, a-stop-1, THROWN onWillStart error"
+    )
     assert(owner._testSubscriptions.isEmpty)
     assertOnlyObservedByTest(startIndex = 2)
 
     shouldThrow = false
     merged.addObserver(log.observer("obs2"))
     // `updates` emits 100, because `a` has changed since `updates` was stopped
-    assert(log.flush() == "map: 100, s-start-2, a-start-3, throwing-start, obs2: 100")
+    assert(log.flush() == "map: 100, s-start-2, a-start-3, obs2: 100")
 
     s.emit(1)
     assert(log.flush() == "obs2: 1")
 
     owner.killSubscriptions()
-    assert(log.flush() == "s-stop-2, a-stop-3, throwing-stop")
+    assert(log.flush() == "s-stop-2, a-stop-3")
   }
 
-  it("owner is killed while the observable is starting, and then `shouldStart` throws") {
+  it("owner is killed while the observable is starting, and then `onWillStart` throws") {
     val ctx = new Context
     import ctx._
-    val throwing = EventStream.fromCustomSource[Int](
-      shouldStart = _ => { owner.killSubscriptions(); throw new Exception("shouldStart error") },
-      start = (_, _, _, _) => log += "throwing-start",
-      stop = _ => log += "throwing-stop"
-    )
+    val throwing = new OnWillStartStream[Int]({
+      owner.killSubscriptions()
+      throw new Exception("onWillStart error")
+    })
 
     // The subscription is already killed, so we must not try to kill it again. That would
     // be reported as an unhandled error.
-    withClue("[known bug] ") {
-      assert(logFailure(EventStream.merge(s.observable, throwing).addObserver(log.observer("obs"))) ==
-        "s-start-1, s-stop-1, THROWN shouldStart error"
-      )
-    }
+    assert(logFailure(EventStream.merge(s.observable, throwing).addObserver(log.observer("obs"))) ==
+      "s-start-1, s-stop-1, THROWN onWillStart error"
+    )
     assert(owner._testSubscriptions.isEmpty)
   }
 
   // Here, the failed observable is started by another observable, not by `addObserver`
-  it("a new source's `shouldStart` throws while the bus is running: its other parents are stopped") {
+  it("a new source's `onWillStart` throws while the bus is running: its other parents are stopped") {
     val ctx = new Context
     import ctx._
-    val throwing = EventStream.fromCustomSource[Int](
-      shouldStart = _ => throw new Exception("shouldStart error"),
-      start = (_, _, _, _) => log += "throwing-start",
-      stop = _ => log += "throwing-stop"
-    )
+    val throwing = new OnWillStartStream[Int](throw new Exception("onWillStart error"))
     val bus = new EventBus[Int]
     bus.events.addObserver(log.observer("obs"))
 
-    withClue("[known bug] ") {
-      assert(logFailure(bus.writer.addSource(EventStream.merge(s.observable, throwing))) ==
-        "s-start-1, s-stop-1, THROWN shouldStart error"
-      )
-    }
+    assert(logFailure(bus.writer.addSource(EventStream.merge(s.observable, throwing))) ==
+      "s-start-1, s-stop-1, THROWN onWillStart error"
+    )
     assert(BaseObservable.numObservers(s.observable) == 0)
   }
 
   // Nobody observes `merged` when it's done starting, so nobody can get the `t` error
-  it("a parent's `onStart` throws, and another parent's `shouldStart` too: the former is reported") {
+  it("a parent's `onStart` throws, and another parent's `onWillStart` too: the former is reported") {
     val ctx = new Context
     import ctx._
-    val throwing = EventStream.fromCustomSource[Int](
-      shouldStart = _ => throw new Exception("shouldStart error"),
-      start = (_, _, _, _) => log += "throwing-start",
-      stop = _ => log += "throwing-stop"
-    )
+    val throwing = new OnWillStartStream[Int](throw new Exception("onWillStart error"))
     val merged = EventStream.merge(throwsOnStart("t"), throwing)
 
-    withClue("[known bug] ") {
-      assert(logFailure(merged.addObserver(log.observer("obs"))) ==
-        "t-start, t-stop, THROWN shouldStart error"
-      )
-      assertUnhandledErrors("t error")
-    }
+    assert(logFailure(merged.addObserver(log.observer("obs"))) ==
+      "t-start, t-stop, THROWN onWillStart error"
+    )
+    assertUnhandledErrors("t error")
     assert(owner._testSubscriptions.isEmpty)
   }
 
@@ -332,14 +311,10 @@ class FailedStartSpec extends UnitSpec with FailOnUnhandledErrors {
     }
     val child = stream.map(identity)
 
-    // Ideally, the observer would get this error too. But unlike with `shouldStart`, only
-    // custom subclasses can fix this, by emitting the error in `onStart` instead.
-    // We always finish starting before we stop.
-    withClue("[known limitation] ") {
-      assert(logFailure(child.addObserver(log.observer("obs1"))) ==
-        "will-start, start, stop, THROWN onWillStart error"
-      )
-    }
+    // We always finish starting before we stop
+    assert(logFailure(child.addObserver(log.observer("obs1"))) ==
+      "will-start, start, stop, THROWN onWillStart error"
+    )
 
     shouldThrow = false
     child.addObserver(log.observer("obs2"))
@@ -347,6 +322,175 @@ class FailedStartSpec extends UnitSpec with FailOnUnhandledErrors {
 
     owner.killSubscriptions()
     assert(log.flush() == "stop")
+  }
+
+  // -- Custom source's `shouldStart`
+
+  // It's called in `onWillStart`, but custom sources emit its errors in `onStart`
+
+  it("a parent's `shouldStart` throws: emits the error, other parents keep running") {
+    val ctx = new Context
+    import ctx._
+    val throwing = EventStream.fromCustomSource[Int](
+      shouldStart = ix => { log += s"shouldStart-$ix"; throwIfNeeded("shouldStart error"); true },
+      start = (_, _, _, _) => log += "throwing-start",
+      stop = _ => log += "throwing-stop"
+    )
+    val merged = EventStream.merge(throwing, s.observable)
+
+    val sub1 = merged.addObserver(log.observer("obs1"))
+    assert(log.flush() == "shouldStart-1, s-start-1, obs1: ERR shouldStart error")
+
+    s.emit(1)
+    assert(log.flush() == "obs1: 1")
+
+    // `start` wasn't called, so neither is `stop`
+    sub1.kill()
+    assert(log.flush() == "s-stop-1")
+
+    // The old error is not emitted again
+    shouldThrow = false
+    val sub2 = merged.addObserver(log.observer("obs2"))
+    assert(log.flush() == "shouldStart-2, throwing-start, s-start-2")
+
+    sub2.kill()
+    assert(log.flush() == "throwing-stop, s-stop-2")
+
+    shouldThrow = true
+    val sub3 = merged.addObserver(log.observer("obs3"))
+    assert(log.flush() == "shouldStart-3, s-start-3, obs3: ERR shouldStart error")
+
+    sub3.kill()
+    assert(log.flush() == "s-stop-3")
+  }
+
+  it("owner is killed while the observable is starting, and then `shouldStart` throws") {
+    val ctx = new Context
+    import ctx._
+    val throwing = EventStream.fromCustomSource[Int](
+      shouldStart = _ => { owner.killSubscriptions(); throw new Exception("shouldStart error") },
+      start = (_, _, _, _) => log += "throwing-start",
+      stop = _ => log += "throwing-stop"
+    )
+
+    val sub = EventStream.merge(s.observable, throwing).addObserver(log.observer("obs"))
+    assert(sub.isKilled)
+    assert(log.flush() == "s-start-1, s-stop-1")
+    // There's nobody to emit it to
+    assertUnhandledErrors("shouldStart error")
+    assert(owner._testSubscriptions.isEmpty)
+  }
+
+  it("a new source's `shouldStart` throws while the bus is running: emits the error") {
+    val ctx = new Context
+    import ctx._
+    val throwing = EventStream.fromCustomSource[Int](
+      shouldStart = _ => throw new Exception("shouldStart error"),
+      start = (_, _, _, _) => log += "throwing-start",
+      stop = _ => log += "throwing-stop"
+    )
+    val bus = new EventBus[Int]
+    bus.events.addObserver(log.observer("obs"))
+
+    bus.writer.addSource(EventStream.merge(s.observable, throwing))
+    assert(log.flush() == "s-start-1, obs: ERR shouldStart error")
+
+    s.emit(1)
+    assert(log.flush() == "obs: 1")
+
+    owner.killSubscriptions()
+    assert(log.flush() == "s-stop-1")
+  }
+
+  it("a parent's `onStart` throws, and another parent's `shouldStart` too: emits both errors") {
+    val ctx = new Context
+    import ctx._
+    val throwing = EventStream.fromCustomSource[Int](
+      shouldStart = _ => throw new Exception("shouldStart error"),
+      start = (_, _, _, _) => log += "throwing-start",
+      stop = _ => log += "throwing-stop"
+    )
+
+    EventStream.merge(throwsOnStart("t"), throwing).addObserver(log.observer("obs"))
+    assert(log.flush() == "t-start, obs: ERR t error, obs: ERR shouldStart error")
+
+    owner.killSubscriptions()
+    assert(log.flush() == "t-stop")
+  }
+
+  // Unlike with `flatMapSwitch`, nothing between `parent` and `flattenSwitch` can catch an
+  // error here. So if the inner stream threw it, it would interrupt `parent`.
+  it("flattenSwitch: inner stream's `shouldStart` throws: emits the error, and can still switch and stop") {
+    val ctx = new Context
+    import ctx._
+    val throwing = EventStream.fromCustomSource[Int](
+      shouldStart = ix => { log += s"shouldStart-$ix"; throw new Exception("shouldStart error") },
+      start = (_, _, _, _) => log += "throwing-start",
+      stop = _ => log += "throwing-stop"
+    )
+    var emitStream: EventStream[Int] => Unit = _ => ()
+    val parent = EventStream.fromCustomSource[EventStream[Int]](
+      start = (fireValue, _, _, _) => { log += "parent-start"; emitStream = fireValue },
+      stop = _ => log += "parent-stop"
+    )
+
+    val sub = parent.flattenSwitch.addObserver(log.observer("obs"))
+    emitStream(throwing)
+    assert(log.flush() == "parent-start, shouldStart-1, obs: ERR shouldStart error")
+
+    emitStream(s.observable)
+    assert(log.flush() == "s-start-1")
+
+    s.emit(1)
+    assert(log.flush() == "obs: 1")
+
+    emitStream(throwing)
+    assert(log.flush() == "shouldStart-2, s-stop-1, obs: ERR shouldStart error")
+
+    // Must not call `shouldStart` again
+    sub.kill()
+    assert(log.flush() == "parent-stop")
+  }
+
+  // Unlike when `shouldStart` throws, `onStop` is called, because `onWillStart` could have
+  // done something before it threw, and `onStop` needs to clean that up.
+  for {
+    isSignal <- List(false, true)
+    hasWhen <- List(false, true)
+  } {
+    it(s"a custom source's own `onWillStart` throws: emits the error, skips `onStart`, calls `onStop` (isSignal = $isSignal, hasWhen = $hasWhen)") {
+      val ctx = new Context
+      import ctx._
+      val baseConfig = CustomSource.Config(
+        onWillStart = () => { log += "will-start"; throwIfNeeded("onWillStart error") },
+        onStart = () => log += "start",
+        onStop = () => log += "stop"
+      )
+      val config = if (hasWhen) baseConfig.when(() => true) else baseConfig
+      val source: Observable[Int] = if (isSignal) {
+        new CustomSignalSource[Int](Success(0), (_, _, _, _) => config)
+      } else {
+        new CustomStreamSource[Int]((_, _, _, _) => config)
+      }
+
+      val sub1 = source.addObserver(log.observer("obs1"))
+      assert(log.flush() ==
+        (if (isSignal) "will-start, obs1: 0, obs1: ERR onWillStart error" else "will-start, obs1: ERR onWillStart error")
+      )
+
+      sub1.kill()
+      assert(log.flush() == "stop")
+
+      // The signal remembers the error as its value, but the source doesn't emit it again
+      shouldThrow = false
+      val sub2 = source.addObserver(log.observer("obs2"))
+      assert(log.flush() ==
+        (if (isSignal) "will-start, obs2: ERR onWillStart error, start" else "will-start, start")
+      )
+
+      sub2.kill()
+      assert(log.flush() == "stop")
+    }
   }
 
   // -- initial

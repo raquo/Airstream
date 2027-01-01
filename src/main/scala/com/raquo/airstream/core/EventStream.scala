@@ -456,6 +456,10 @@ with DynamicImportStreamObjectOps // Provides `dynamicImport` method (Scala 3 on
     * the start index: `val startIndex = getStartIndex()`, and then check
     * `getIsStarted() && getStartIndex() == startIndex` in the callback.
     *
+    * @param shouldStart Called with the start index every time the stream is started. If
+    *             it returns `false`, `start` and `stop` aren't called this time. If it
+    *             throws, they aren't called either, and the stream emits the error.
+    *
     * @param stop Note: Should not throw. If it does, the error is reported to
     *             [[AirstreamError.sendUnhandledError]], and the stream is still
     *             considered stopped.

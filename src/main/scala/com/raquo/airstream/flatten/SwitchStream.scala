@@ -115,7 +115,7 @@ class SwitchStream[I, O](
         nextStream.addInternalObserver(internalEventObserver, shouldStart = true)
       } finally {
         // Remove temporary observer that we added above, even if `nextStream` throws
-        // while it's starting, e.g. in a custom source's `shouldStart`.
+        // in its `onWillStart`.
         maybePrevEventStreamTry.foreach(_.foreach { prevStream =>
           prevStream.removeInternalObserver(InternalObserver.empty)
         })

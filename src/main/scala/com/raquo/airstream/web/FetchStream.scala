@@ -185,7 +185,7 @@ class FetchStream private[web] (
 
   /** Set by [[onWillStart]], to tell [[onStart]] whether to send the request. It's false if:
     *  - `emitOnce` is set, and we have already sent the request, or
-    *  - [[onWillStart]] has thrown, e.g. in the abort stream's `shouldStart`. [[onStart]] is
+    *  - [[onWillStart]] has thrown, e.g. in the abort stream's `onWillStart`. [[onStart]] is
     *    called even then, but we're not observing the abort stream, so it couldn't abort
     *    the request.
     */
