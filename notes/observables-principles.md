@@ -364,4 +364,4 @@ So, in these cases, the error is reported as unhandled instead.
 
 #### Where we don't follow this yet
 
-- **Some errors are still thrown in `onWillStart`,** so they are thrown instead of emitted: from `shouldStart` of a [custom source](../README.md#custom-event-sources), from evaluating the promise in `EventStream.fromJsPromise`, or from the callback of `combineWithFn` on signals, when it's restarted. Usually, `addObserver` throws them, and the observer isn't added. (BUGS.md#69)
+- **Some errors are still thrown in `onWillStart`,** so they are thrown instead of emitted: from `shouldStart` of a [custom source](../README.md#custom-event-sources) or from the callback of `combineWithFn` on signals, when it's restarted. Usually, `addObserver` throws them, and the observer isn't added. (BUGS.md#69)
