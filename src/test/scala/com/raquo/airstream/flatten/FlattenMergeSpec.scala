@@ -1,10 +1,10 @@
 package com.raquo.airstream.flatten
 
 import com.raquo.airstream.UnitSpec
-import com.raquo.airstream.core.{EventStream, Observer, Signal}
+import com.raquo.airstream.core.{BaseObservable, EventStream, Observer, Signal}
 import com.raquo.airstream.eventbus.EventBus
-import com.raquo.airstream.fixtures.{Calculation, Effect, TestableOwner}
-import com.raquo.airstream.ownership.{ManualOwner, Owner}
+import com.raquo.airstream.fixtures.{Calculation, Effect, Log, LoggedStream, TestableOwner}
+import com.raquo.airstream.ownership.{ManualOwner, Owner, Subscription}
 import com.raquo.airstream.state.{Val, Var}
 
 import scala.collection.mutable
@@ -272,5 +272,206 @@ class FlattenMergeSpec extends UnitSpec {
     } finally {
       owner.killSubscriptions()
     }
+  }
+
+  for (parentIsSignal <- List(false, true)) {
+    it(s"parent emits the same stream again: flattenMerge only observes it once, also after a restart (parentIsSignal = $parentIsSignal)") {
+      implicit val owner: TestableOwner = new TestableOwner
+      val log = new Log
+      val inner1 = new LoggedStream("inner1", log)
+      val inner2 = new LoggedStream("inner2", log)
+      val parentBus = new EventBus[EventStream[Int]]
+      val merged = if (parentIsSignal) {
+        parentBus.events.startWith(inner1.observable).flattenMerge
+      } else {
+        parentBus.events.flattenMerge
+      }
+
+      merged.addObserver(log.observer("obs1"))
+      if (!parentIsSignal) {
+        parentBus.emit(inner1.observable)
+      }
+      assert(log.flush() == "inner1-start-1")
+
+      parentBus.emit(inner1.observable)
+      assert(log.flush() == "-")
+
+      parentBus.emit(inner2.observable)
+      assert(log.flush() == "inner2-start-1")
+
+      parentBus.emit(inner1.observable)
+      assert(log.flush() == "-")
+
+      inner1.emit(1)
+      assert(log.flush() == "obs1: 1")
+
+      inner2.emit(2)
+      assert(log.flush() == "obs1: 2")
+
+      owner.killSubscriptions()
+      assert(log.flush() == "inner1-stop-1, inner2-stop-1")
+
+      // If the parent is a signal, we get its current stream, `inner1`, once more here
+      merged.addObserver(log.observer("obs2"))
+      assert(log.flush() == "inner1-start-2, inner2-start-2")
+
+      inner1.emit(3)
+      assert(log.flush() == "obs2: 3")
+
+      inner2.emit(4)
+      assert(log.flush() == "obs2: 4")
+
+      owner.killSubscriptions()
+      assert(log.flush() == "inner1-stop-2, inner2-stop-2")
+    }
+  }
+
+  for {
+    callback <- List("shouldStart", "start")
+    parentIsSignal <- List(false, true)
+    isRestarted <- List(false, true)
+  } {
+    val action = if (isRestarted) "stops and restarts" else "stops"
+
+    it(s"new inner stream's `$callback` $action flattenMerge: that stream doesn't leak (parentIsSignal = $parentIsSignal)") {
+      implicit val owner: TestableOwner = new TestableOwner
+      val log = new Log
+      val inner1 = new LoggedStream("inner1", log)
+      val parentBus = new EventBus[EventStream[Int]]
+      val merged = if (parentIsSignal) {
+        parentBus.events.startWith(inner1.observable).flattenMerge
+      } else {
+        parentBus.events.flattenMerge
+      }
+      var emitNext: Int => Unit = _ => ()
+
+      def killObs1(): Unit = {
+        log += "kill obs1"
+        owner.killSubscriptions()
+        if (isRestarted) merged.addObserver(log.observer("obs2"))
+      }
+
+      val next = EventStream.fromCustomSource[Int](
+        shouldStart = startIndex => {
+          if (callback == "shouldStart" && startIndex == 1) killObs1()
+          true
+        },
+        start = (fireValue, _, getStartIndex, _) => {
+          log += s"next-start-${getStartIndex()}"
+          emitNext = fireValue
+          if (callback == "start" && getStartIndex() == 1) killObs1()
+        },
+        stop = startIndex => log += s"next-stop-$startIndex"
+      )
+
+      merged.addObserver(log.observer("obs1"))
+      if (!parentIsSignal) {
+        parentBus.emit(inner1.observable)
+      }
+      assert(log.flush() == "inner1-start-1")
+
+      // `next` always finishes starting before it can stop
+      parentBus.emit(next)
+      if (isRestarted) {
+        assert(log.flush() == (
+          if (callback == "start") "next-start-1, kill obs1, inner1-stop-1, inner1-start-2"
+          else "kill obs1, inner1-stop-1, inner1-start-2, next-start-1"
+        ))
+      } else {
+        assert(log.flush() == (
+          if (callback == "start") "next-start-1, kill obs1, inner1-stop-1, next-stop-1"
+          else "kill obs1, inner1-stop-1, next-start-1, next-stop-1"
+        ))
+        assert(BaseObservable.numObservers(next) == 0)
+
+        merged.addObserver(log.observer("obs2"))
+        assert(log.flush() == "inner1-start-2, next-start-2")
+      }
+
+      emitNext(1)
+      assert(log.flush() == "obs2: 1")
+
+      inner1.emit(2)
+      assert(log.flush() == "obs2: 2")
+
+      owner.killSubscriptions()
+      assert(log.flush() == s"inner1-stop-2, next-stop-${if (isRestarted) 1 else 2}")
+      assert(BaseObservable.numObservers(next) == 0)
+    }
+  }
+
+  for (parentIsSignal <- List(false, true)) {
+    it(s"new inner stream's `shouldStart` stops flattenMerge, and the old one's `stop` restarts it: observes both of them once (parentIsSignal = $parentIsSignal)") {
+      implicit val owner: TestableOwner = new TestableOwner
+      val log = new Log
+      val inner1 = new LoggedStream("inner1", log)
+      val parentBus = new EventBus[EventStream[Int]]
+      val merged = if (parentIsSignal) {
+        parentBus.events.startWith(inner1.observable).flattenMerge
+      } else {
+        parentBus.events.flattenMerge
+      }
+      var maybeSub1: Option[Subscription] = None
+      var emitNext: Int => Unit = _ => ()
+      val next = EventStream.fromCustomSource[Int](
+        shouldStart = startIndex => {
+          if (startIndex == 1) maybeSub1.get.kill()
+          true
+        },
+        start = (fireValue, _, getStartIndex, _) => {
+          log += s"next-start-${getStartIndex()}"
+          emitNext = fireValue
+        },
+        stop = startIndex => log += s"next-stop-$startIndex"
+      )
+      inner1.onStop = startIndex => {
+        if (startIndex == 1) merged.addObserver(log.observer("obs2"))
+      }
+
+      maybeSub1 = Some(merged.addObserver(log.observer("obs1")))
+      if (!parentIsSignal) {
+        parentBus.emit(inner1.observable)
+      }
+      assert(log.flush() == "inner1-start-1")
+
+      parentBus.emit(next)
+      assert(log.flush() == "inner1-stop-1, inner1-start-2, next-start-1")
+      assert(BaseObservable.numObservers(next) == 1)
+
+      emitNext(1)
+      assert(log.flush() == "obs2: 1")
+
+      inner1.emit(2)
+      assert(log.flush() == "obs2: 2")
+
+      owner.killSubscriptions()
+      assert(log.flush() == "inner1-stop-2, next-stop-1")
+      assert(BaseObservable.numObservers(next) == 0)
+    }
+  }
+
+  // Same as when starting it with `addObserver`: streams of signals catch up first, and
+  // new events come after that, see `notes/onStart-batching-vs-ordering.md`.
+  it("new inner stream's `shouldStart` updates a Var: the inner stream first emits the update that it missed while it was stopped") {
+    implicit val owner: TestableOwner = new TestableOwner
+    val log = new Log
+    val number = Var(0)
+    val source = EventStream.fromCustomSource[Int](
+      shouldStart = startIndex => { if (startIndex == 2) number.set(6); true },
+      start = (_, _, _, _) => (),
+      stop = _ => ()
+    )
+    val next = number.signal.combineWithFn(source.startWith(0))((n, _) => n).updates
+    val parentBus = new EventBus[EventStream[Int]]
+
+    next.addObserver(log.observer("obs1")).kill()
+    number.set(5)
+
+    parentBus.events.flattenMerge.addObserver(log.observer("obs2"))
+    parentBus.emit(next)
+    assert(log.flush() == "obs2: 5, obs2: 6")
+
+    owner.killSubscriptions()
+    assert(BaseObservable.numObservers(next) == 0)
   }
 }

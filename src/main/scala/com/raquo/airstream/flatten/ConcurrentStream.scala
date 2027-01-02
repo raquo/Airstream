@@ -17,6 +17,7 @@ class ConcurrentStream[A](
   parent: Observable[EventStream[A]]
 ) extends WritableStream[A] with InternalNextErrorObserver[EventStream[A]] {
 
+  // #TODO[Naming]
   private val accumulatedStreams: JsArray[EventStream[A]] = JsArray()
 
   private val internalEventObserver: InternalObserver[A] = InternalObserver[A](
@@ -31,8 +32,8 @@ class ConcurrentStream[A](
     parent match {
       case signal: Signal[EventStream[A @unchecked] @unchecked] =>
         signal.tryNow() match {
-          case Success(stream) =>
-            maybeAddStream(stream, addInternalObserver = false)
+          case Success(stream) if !isAccumulated(stream) =>
+            accumulatedStreams.push(stream)
           case _ => ()
         }
       case _ => ()
@@ -70,7 +71,7 @@ class ConcurrentStream[A](
     // another observer of the same event, or while stopping the inner streams. If we
     // started `nextStream` then, nothing would ever stop it.
     if (hasObservers) {
-      maybeAddStream(nextStream, addInternalObserver = true)
+      maybeObserveNewStream(nextStream)
     }
   }
 
@@ -78,13 +79,34 @@ class ConcurrentStream[A](
     fireError(nextError, transaction)
   }
 
-  private def maybeAddStream(stream: EventStream[A], addInternalObserver: Boolean): Unit = {
-    if (accumulatedStreams.indexOf(stream) == -1) {
-      accumulatedStreams.push(stream)
-      if (addInternalObserver) {
-        stream.addInternalObserver(internalEventObserver, shouldStart = true)
+  /** Only call this when we're running. In `onWillStart`, all streams are observed together. */
+  private def maybeObserveNewStream(stream: EventStream[A]): Unit = {
+    if (!isAccumulated(stream)) {
+      // `shared` for the same reason as in `addInternalObserver`
+      Transaction.onStart.shared {
+        // This can run user code that stops us, or also starts us again, e.g. `shouldStart`
+        // of a custom source. Don't add `stream` to the list before this. Otherwise, if we're
+        // started again while `onStop` is still going through the list, `onWillStart` would
+        // add our observer to `stream`, and then `onStop` would remove it, so we'd lose events.
+        Protected.maybeWillStart(stream)
+        // Check again, because if `parent` is a signal, and we were stopped and started
+        // again, our `onWillStart` has already added this stream.
+        if (!isAccumulated(stream)) {
+          accumulatedStreams.push(stream)
+          // If we were stopped, we will observe it when we're started again
+          if (!isStopped) {
+            stream.addInternalObserver(internalEventObserver, shouldStart = false)
+          }
+        }
+        // Do this even if we were stopped, to finish what `maybeWillStart` began.
+        // Without any observers, `stream` stops right after this.
+        Protected.maybeStart(stream)
       }
     }
+  }
+
+  private def isAccumulated(stream: EventStream[A]): Boolean = {
+    accumulatedStreams.indexOf(stream) != -1
   }
 
 }

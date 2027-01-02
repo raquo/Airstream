@@ -1086,13 +1086,13 @@ class SwitchStreamSpec extends UnitSpec {
 
     val parentVar = Var(1)
 
-    // `makeStream` produces a fresh emit-on-start stream (EventStream.fromValue) for
-    // each parent value. On both first start and restart, SwitchStream (signal parent)
-    // re-derives the inner from the parent signal's *current* value in onWillStart,
-    // willStarts it, and switches to it with isStarting = true — so the inner's
-    // initial fromValue event must be emitted each time. This is the SwitchStream
-    // analogue of the flattenMerge #158 bug (a lost initial fromValue event on start);
-    // a willStart omission on the restart path would drop the 30 below.
+    // The flatMapSwitch callback makes a new emit-on-start stream (EventStream.fromValue)
+    // for each parent value. On both first start and restart, SwitchStream (signal parent)
+    // gets the inner stream from the parent signal's *current* value in onWillStart, and
+    // starts it in onStart — so the inner's initial fromValue event must be emitted each
+    // time. This is the SwitchStream analogue of the flattenMerge #158 bug (a lost initial
+    // fromValue event on start); a willStart omission on the restart path would drop the
+    // 30 below.
     val flatStream = parentVar.signal.flatMapSwitch(n => EventStream.fromValue(n * 10))
 
     val sub1 = flatStream.foreach(v => effects += Effect("result", v))

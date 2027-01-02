@@ -49,7 +49,7 @@ object FlattenStrategy {
   /** See docs for [[SwitchStream]] */
   object SwitchStreamStrategy extends SwitchingStrategy[Observable, EventStream, EventStream] {
     override def flatten[A](parent: Observable[EventStream[A]]): EventStream[A] = {
-      new SwitchStream[EventStream[A], A](parent = parent, makeStream = identity)
+      new SwitchStream(parent)
     }
   }
 
