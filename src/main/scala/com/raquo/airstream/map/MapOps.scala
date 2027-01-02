@@ -52,7 +52,11 @@ trait MapOps[+Self[+_], +A] {
     *
     * @note The resulting observable is lazy, so the callback will only be run if it has observers.
     *
-    * @see [[Observable.foreach]], [[Observable.addObserver]], [[https://github.com/raquo/Airstream/?tab=readme-ov-file#laziness Docs: Laziness]]
+    * @see
+    *  - [[com.raquo.airstream.core.RecoverOps.tapEachTry]]
+    *  - [[Observable.foreach]]
+    *  - [[Observable.addObserver]]
+    *  - [[https://github.com/raquo/Airstream/?tab=readme-ov-file#laziness Docs: Laziness]]
     */
   @inline def tapEach[U](callback: A => U): Self[A] = map { v => callback(v); v }
 }

@@ -30,7 +30,11 @@ class MapStream[I, O](
 
   override protected def onNext(nextParentValue: I, transaction: Transaction): Unit = {
     Try(project(nextParentValue)).fold(
-      onError(_, transaction),
+      // We call `fireError` instead of `onError` here, as we don't want to call `recover`
+      // if there's an error in `projectValue`. Currently this is only relevant to
+      // `tapEachTry` as it's the only MapStream that specifies both `recoverError`
+      // and a `projectValue` that can actually throw.
+      fireError(_, transaction),
       fireValue(_, transaction)
     )
   }

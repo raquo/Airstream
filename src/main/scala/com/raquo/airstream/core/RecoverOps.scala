@@ -5,9 +5,38 @@ import scala.util.{Failure, Success, Try}
 /** Operators related to bringing values from the error channel into the main channel */
 trait RecoverOps[+Self[+_], +A] {
 
-  // #TODO[Test]
-  /** Run a callback for every error, without affecting error propagation. */
+  /** Run a callback for every error, without affecting error propagation.
+    *
+    * @note The resulting observable is lazy, so the callback will only be run if it has observers.
+    */
   def tapEachError[U](f: Throwable => U): Self[A] = {
+    mapRecover(identity, tapError(f))
+  }
+
+  /** Execute a side-effecting callback on every event or update, including errors.
+    * This does not affect error propagation.
+    *
+    * @param callback Exceptions here are emitted as errors. If the callback throws when it
+    *                 processes an error, both errors are emitted as one `ErrorHandlingError`.
+    *
+    * @note The resulting observable is lazy, so the callback will only be run if it has observers.
+    *
+    * @see [[com.raquo.airstream.map.MapOps.tapEach]], [[tapEachError]]
+    */
+  def tapEachTry[U](callback: Try[A] => U): Self[A] = {
+    mapRecover(
+      projectValue = value => {
+        callback(Success(value)) // same as tapEach, but inlined as RecoverOps does not depend on MapOps
+        value
+      },
+      recoverError = tapError { err =>
+        callback(Failure(err))
+      }
+    )
+  }
+
+  /** Make a `recoverError` argument for [[mapRecover]] that runs `f`, but does not recover. */
+  private def tapError[U](f: Throwable => U): PartialFunction[Throwable, Option[A]] = {
     // #TODO[API] To get rid of the hacks, we need mapRecover to handle
     //  `Try[A] => Try[B]` but this is a significant change in the MapStream / MapSignal capability.
     // This is a hacky partial function that calls f(err)
@@ -16,17 +45,16 @@ trait RecoverOps[+Self[+_], +A] {
     // mapRecover does not swallow the error.
     // #Warning: mapRecover impl. must only call .isDefinedAt once per event
     //  to avoid `f` being called multiple times. We achieve this with pf.lift.
-    val pf = new PartialFunction[Throwable, Option[A]] {
+    new PartialFunction[Throwable, Option[A]] {
       override def isDefinedAt(err: Throwable): Boolean = {
         f(err)
         false
       }
 
       override def apply(err: Throwable): Option[A] = {
-        throw new Exception(s"tapEachError: executing pf.apply for ${err}. This is a bug in Airstream.")
+        throw new Exception(s"tapError: executing pf.apply for ${err}. This is a bug in Airstream.")
       }
     }
-    mapRecover(identity, pf)
   }
 
   // @TODO[API] I don't like the Option[O] output type here very much. We should consider a sentinel error object instead (need to check performance). Or maybe add a recoverOrSkip method or something?

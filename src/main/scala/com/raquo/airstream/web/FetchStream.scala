@@ -302,7 +302,7 @@ class FetchStream[Out] private[web] (
       maybePendingResponse = EventStream
         .fromJsPromise(request, emitOnce = true)
         .flatMapSwitch(decodeResponse)
-        .debugSpy(_ => maybePendingResponse = js.undefined)
+        .tapEachTry(_ => maybePendingResponse = js.undefined)
       emitPendingResponse()
     }
   }
