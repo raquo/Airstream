@@ -8,16 +8,11 @@ class JsPriorityQueue[A](getRank: A => Int) {
 
   def enqueue(item: A): Unit = {
     val itemRank = getRank(item)
-    var insertAtIndex = 0
-    var foundHigherRank = false
-    while ({
-      insertAtIndex < queue.length && !foundHigherRank
-    }) {
-      if (getRank(queue(insertAtIndex)) > itemRank) {
-        foundHigherRank = true
-      } else {
-        insertAtIndex += 1
-      }
+    // Look for the right place from the end, because new items usually belong there, e.g.
+    // if all items have the same rank. Starting from the front is slow for long queues.
+    var insertAtIndex = queue.length
+    while (insertAtIndex > 0 && getRank(queue(insertAtIndex - 1)) > itemRank) {
+      insertAtIndex -= 1
     }
     queue.splice(index = insertAtIndex, deleteCount = 0, item) // insert at index
   }

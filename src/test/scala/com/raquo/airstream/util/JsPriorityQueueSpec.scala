@@ -283,4 +283,45 @@ class JsPriorityQueueSpec extends UnitSpec {
 
     assert(q.debugQueue == Nil)
   }
+
+  it("contains, and order of many items, including duplicates") {
+
+    val q = new JsPriorityQueue[Foo](_.rank)
+
+    // Ranks are 0, 1, 2, 0, 1, 2…
+    val items = (0 until 20).map(ix => new Foo(ix % 3)).toList
+    val duplicate = items.head
+    val other = new Foo(1)
+
+    items.foreach { item =>
+      assert(!q.contains(item))
+      q.enqueue(item)
+      assert(q.contains(item))
+    }
+
+    assert(!q.contains(other))
+    q.enqueue(other)
+    assert(q.contains(other))
+
+    q.enqueue(duplicate)
+
+    // `sortBy` is stable, so items with the same rank keep their order
+    var expectedQueue = (items :+ other :+ duplicate).sortBy(_.rank)
+    assert(q.debugQueue == expectedQueue)
+
+    while (expectedQueue.nonEmpty) {
+      assert(q.dequeue() == expectedQueue.head)
+      expectedQueue = expectedQueue.tail
+      assert(q.debugQueue == expectedQueue)
+      (other :: items).foreach { item =>
+        assert(q.contains(item) == expectedQueue.contains(item))
+      }
+    }
+
+    // The queue still works after it was emptied
+    q.enqueue(other)
+    assert(q.contains(other))
+    assert(!q.contains(duplicate))
+    assert(q.debugQueue == List(other))
+  }
 }
