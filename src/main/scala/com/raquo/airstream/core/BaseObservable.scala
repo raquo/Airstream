@@ -275,12 +275,14 @@ with DebugOps[Self, A] {
     *
     * [[onStart]] always follows, and should call [[maybeStart]] on every parent.
     *
-    * This should not throw. Run code that can throw in [[onStart]], or catch the error, and
-    * use it as the signal's value. If this throws anyway, we finish starting as usual, but
-    * then we throw the error at whoever is starting us, instead of emitting it. Usually,
-    * that's `addObserver`: in case of such an error, it doesn't add its observer, so if we
-    * have no other observers (typical, as we're in `onWillStart`), we stop right after
-    * starting.
+    * This MUST NOT throw. Run code that can throw in [[onStart]], or catch the error, and
+    * use it as the signal's value. If this throws anyway, the error is not emitted. We
+    * finish starting, to clean up what we can, and then throw it at whoever is starting us:
+    *  - If that's `addObserver`, it doesn't add its observer, so if we have no other
+    *    observers, we stop right away.
+    *  - If that's another observable, this interrupts its code too, so it can end up in a
+    *    broken state. For example, if `flattenSwitch` switches to an observable that throws
+    *    here, it can get stuck on it, and fail to stop its own parent.
     *
     * #Note: NEVER CALL onWillStart() DIRECTLY
     *        Call maybeWillStart() instead, it keeps track of important internal state.
